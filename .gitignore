@@ -4,8 +4,6 @@ node_modules/
 .env
 dist/
 coverage/
-output/local-sync-checkpoint*.json
-local-sync/config.env
 output/
 .playwright-cli/
 .DS_Store
@@ -14,7 +12,6 @@ deploy/huoshan/worker.mjs
 *.sqlite-*
 *.log
 # 维护记录与独立同步仓库副本保留在本机
-sync-kit/
 DEEP-READ-OPTIMIZATION-2026-11-12.md
 OPENPRICE-REFERENCE.md
 OPTIMIZATION-2026-11-12.md

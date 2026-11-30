@@ -33,7 +33,7 @@ name="$(date -u +%Y%m%d-%H%M%S)-${commit:0:12}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/release"
-git archive "$commit" src public migrations scripts local-sync deploy/huoshan package.json |
+git archive "$commit" src public migrations contract deploy/huoshan package.json |
   tar -xf - -C "$work/release"
 
 (

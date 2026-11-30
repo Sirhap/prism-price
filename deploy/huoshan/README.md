@@ -15,7 +15,7 @@ Miniflare 是 Cloudflare 的开发/测试工具，本部署是自托管兼容方
 - `wrangler.jsonc` 已移除该域名路由，避免以后部署旧 Worker 时重新抢占正式域名。
 - `ldxp-cf-demo.service`：开机启动，异常自动重启，以独立 `ldxp` 用户运行。
 - `ldxp-sync.timer`：默认停用，不自动采集商品和店铺。运行层 `AUTO_SYNC_ENABLED=false` 再作一层保护。
-- `ldxp-push.timer`：默认停用，不自动启动源站采集后推送；保留 `POST /api/ingest` 管理员 Bearer 密钥推送接口，自动采集关闭不影响接收推送。
+- `POST /api/ingest` 保留管理员 Bearer 密钥推送接口；采集与推送不在本仓库，统一由 [ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit) 在采集机上执行，自动采集关闭不影响接收推送。
 - `ldxp-backup.timer`：每日北京时间 03:00 在线备份，保留最近 14 份。
 
 原始 D1 导出与源码压缩包在服务器 `/opt/ldxp-cf-demo/backups`，首次导入后另做在线 SQLite 备份。
@@ -67,7 +67,7 @@ bash deploy/huoshan/deploy.sh --ref HEAD --apply --expect <当前版本目录名
 
 ## 回滚
 
-本次是首次安装。若需撤销，停用 `ldxp-sync.timer`、`ldxp-push.timer`、`ldxp-backup.timer`
+本次是首次安装。若需撤销，停用 `ldxp-sync.timer`、`ldxp-backup.timer`
 及 `ldxp-cf-demo.service` 即可；原 Cloudflare 网站继续运行，服务器数据和备份保留。
 后续代码发布回滚可将 `current` 指回上一个 release 后重启服务。
 数据库恢复前先停采集 timer、停止应用并备份当前数据库；不要直接覆盖运行中的 SQLite 文件。

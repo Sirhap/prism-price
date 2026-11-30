@@ -327,7 +327,6 @@ describe("ETL 清洗、分类与同款聚合测试", () => {
 
   it("应精确过滤非可售测试/补差价/天价防拍占位商品且不误杀带免责词的真商品", async () => {
     const { isNonSalePlaceholderItem } = await import("../src/collector/etl/cleaner");
-    const { isNonSalePlaceholderItem: localCheck } = await import("../scripts/lib/shopApiHelpers.mjs");
 
     const blockedCases: Array<[string, string, number | undefined]> = [
       ["测试商品 请勿拍", "卡密", 0.01],
@@ -344,7 +343,6 @@ describe("ETL 清洗、分类与同款聚合测试", () => {
     ];
     for (const [name, cat, price] of blockedCases) {
       expect(isNonSalePlaceholderItem(name, cat, price)).toBe(true);
-      expect(localCheck(name, cat, price)).toBe(true);
     }
 
     const validCases: Array<[string, string, number]> = [
@@ -355,7 +353,6 @@ describe("ETL 清洗、分类与同款聚合测试", () => {
     ];
     for (const [name, cat, price] of validCases) {
       expect(isNonSalePlaceholderItem(name, cat, price)).toBe(false);
-      expect(localCheck(name, cat, price)).toBe(false);
     }
   });
 });

@@ -68,7 +68,7 @@
 
 ```mermaid
 flowchart LR
-  S["公开卡网店铺<br/>(联动小铺 / 云猫 / 16688 / 独角数卡)"] --> C["采集适配与本地同步<br/>(src/collector + local-sync)"]
+  S["公开卡网店铺<br/>(联动小铺 / 云猫 / 16688 / 独角数卡)"] --> C["采集适配与本地同步<br/>(src/collector + ldxp-sync-kit)"]
   C --> E["清洗归一化与品牌规则<br/>(src/config/brand-rules.json)"]
   E --> D[("Cloudflare D1 /<br/>自托管 SQLite")]
   D --> W["TypeScript Worker<br/>(src/index.ts)"]
@@ -97,8 +97,9 @@ npm run dev
 
 ```bash
 npm test             # Vitest + Cloudflare Workers Pool 测试套件
-npm run test:sync    # Node 同步与接口校验脚本
+npm run test:node    # 前端资源与管理后台的 Node 校验脚本
 npm run typecheck    # TypeScript 类型检查
+npm run verify:contract  # 校验与 ldxp-sync-kit 共享的契约文件
 ```
 
 ---
@@ -124,7 +125,9 @@ npm run typecheck    # TypeScript 类型检查
 - [`migrations/`](migrations/)：D1 / SQLite 数据库迁移脚本
 - [`tests/`](tests/)：Vitest Workers 单元测试与 Node 集成检查脚本
 - [`deploy/huoshan/`](deploy/huoshan/README.md)：火山服务器自托管 Miniflare/`workerd`、systemd 服务与在线备份脚本
-- [`local-sync/`](local-sync/)：本地同步工具，独立仓库见 [ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit)
+- [`contract/`](contract/)：与服务端同步工具共享的契约文件，以及按 [`contract/sync-contract.json`](contract/sync-contract.json) 校验它们的 `verify.mjs`
+- [`src/shared/`](src/shared/)：同步契约中服务端运行时需要的部分（16688 平台键、LDXP 报价版本、快照上限）
+- **同步工具**：采集与增量推送只在 [ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit) 维护；本仓库通过 `POST /api/ingest` 接收推送
 - [`BRAND-RULES.md`](BRAND-RULES.md)：商品分类规则与维护说明
 - [`INTEGRATION-CODES.md`](INTEGRATION-CODES.md)：店铺对接码提取与展示规范
 

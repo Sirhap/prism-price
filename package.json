@@ -32,13 +32,12 @@
     "deploy": "wrangler deploy",
     "cf-typegen": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply ldxp-demo-db --local",
-    "push": "node scripts/push-sync.mjs",
-    "sync:upstream": "node scripts/sync-from-qizhang.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "audit:integration-codes": "node scripts/audit-integration-codes.mjs",
-    "sync:local": "node scripts/local-sync.mjs",
-    "test:sync": "node --test tests/*.node-check.mjs"
+    "test:node": "node --test tests/*.node-check.mjs",
+    "verify:contract": "node contract/verify.mjs",
+    "verify:contract:against-sync-kit": "node contract/verify.mjs --against=../ldxp-sync-kit"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",

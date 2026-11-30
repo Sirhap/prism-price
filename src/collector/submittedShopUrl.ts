@@ -1,4 +1,4 @@
-import { MARKET16688_HOST, MARKET16688_HOSTS } from "../../scripts/lib/market16688.mjs";
+import { MARKET16688_HOST, MARKET16688_HOSTS } from "../shared/market16688.mjs";
 
 /** Normalize public storefront URLs without fetching the submitted destination. */
 export function normalizeSubmittedShopUrl(input: unknown): string | null {

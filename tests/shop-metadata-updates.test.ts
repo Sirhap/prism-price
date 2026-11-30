@@ -10,31 +10,6 @@ import { persistShopSnapshot } from "../src/collector/etl/hashAndDiff";
 import { runSyncBatch, upsertAdminShops } from "../src/collector/scheduler";
 import { getShopColumnCapabilities } from "../src/collector/shopSystems";
 import type { RawShopSnapshot, ShopRecord } from "../src/types";
-// @ts-expect-error scripts/push-sync.mjs 无独立 .d.mts 声明，通过下方类型断言约束接口
-import * as pushSyncRaw from "../scripts/push-sync.mjs";
-
-interface PushSyncExports {
-  normalizeDescription(raw: unknown): string;
-  extractTelegramHandle(text: string): string;
-  extractTelegramFromSources(...sources: Array<string | null | undefined>): string;
-  buildShopApiSnapshot(
-    shop: { shopName?: string; telegram?: string },
-    info: Record<string, unknown>,
-    allGoods: Array<Record<string, unknown>>,
-    apiOrigin: string,
-    token: string,
-  ): RawShopSnapshot;
-  shouldSkipLocalPush(input: {
-    shop: { contentHashFull?: string; syncState?: string; description?: string };
-    snapshot: RawShopSnapshot;
-    localHash: string;
-    descriptionPersistence?: boolean;
-    backfillDescription?: boolean;
-  }): boolean;
-}
-
-const pushSync = pushSyncRaw as PushSyncExports;
-
 const headers = { "Content-Type": "application/json", Authorization: "Bearer test-ingest-secret" };
 
 beforeAll(async () => {
@@ -375,7 +350,6 @@ describe("适配器简介采集与 Telegram 提取缺口修复", () => {
     ];
     for (const [input, expected] of cases) {
       expect(extractTelegramHandle(input)).toBe(expected);
-      expect(pushSync.extractTelegramHandle(input)).toBe(expected);
     }
     expect(extractTelegramFromSources("邮箱 a@b.com", "https://btn_tg.t.me", "@fallback")).toBe("@btn_tg");
   });
@@ -583,120 +557,5 @@ describe("适配器简介采集与 Telegram 提取缺口修复", () => {
 
     const kaSnap = await ka123Adapter.fetchSnapshot(dummyShop("https://ka123.plus/"), env);
     expect(kaSnap.description).toBe("");
-  });
-});
-
-describe("push-sync 脚本简介回填（含 0 商品店铺）与 Telegram 提取", () => {
-  it("buildShopApiSnapshot 应在 0 商品时保留简介并从 link_buttons[].link、子域名和联系字段提取 TG", () => {
-    const snap1 = pushSync.buildShopApiSnapshot(
-      { shopName: "空库存店", telegram: "" },
-      {
-        nickname: "空库存测试",
-        link: "https://wzyp.cn/shop/empty1",
-        description: "本店暂未补货\r\n邮箱 foo@gmail.com",
-        link_buttons: [{ name: "官方频道", link: "https://empty_chan.t.me/" }],
-      },
-      [],
-      "https://wzyp.cn",
-      "empty1",
-    );
-    expect(snap1.items).toEqual([]);
-    expect(snap1.description).toBe("本店暂未补货\n邮箱 foo@gmail.com");
-    expect(snap1.telegram).toBe("@empty_chan");
-
-    const snap2 = pushSync.buildShopApiSnapshot(
-      { shopName: "联系栏店", telegram: "" },
-      {
-        description: "",
-        link_buttons: [],
-        contact_qq: "https://t.me/qq_support",
-        contact_wechat: "wx123",
-      },
-      [],
-      "https://catfk.com",
-      "contact1",
-    );
-    expect(snap2.telegram).toBe("@qq_support");
-  });
-
-  it("shouldSkipLocalPush 应在 0 在售商品且简介待回填或变化时不跳过，已同步或未迁移时安全跳过", () => {
-    const emptyItemsSnap: RawShopSnapshot = {
-      shopName: "空商品店",
-      canonicalUrl: "https://wzyp.cn/shop/empty",
-      telegram: "@empty_tg",
-      description: "停业公告：老用户联系 TG",
-      shopSellCount: 10,
-      salesVisible: true,
-      depositVisible: false,
-      depositMoney: null,
-      items: [],
-    };
-    const hash = "same-hash";
-
-    // 1. 已迁移（descriptionPersistence: true），服务端为空简介（或 null），即使 0 商品且 Hash 一致也不应跳过
-    expect(
-      pushSync.shouldSkipLocalPush({
-        shop: { contentHashFull: hash, syncState: "ready", description: "" },
-        snapshot: emptyItemsSnap,
-        localHash: hash,
-        descriptionPersistence: true,
-      }),
-    ).toBe(false);
-    expect(
-      pushSync.shouldSkipLocalPush({
-        shop: { contentHashFull: hash, syncState: "ready", description: null as unknown as string },
-        snapshot: emptyItemsSnap,
-        localHash: hash,
-        descriptionPersistence: true,
-      }),
-    ).toBe(false);
-
-    // 2. 服务端简介已一致时，本地跳过
-    expect(
-      pushSync.shouldSkipLocalPush({
-        shop: { contentHashFull: hash, syncState: "ready", description: "停业公告：老用户联系 TG" },
-        snapshot: emptyItemsSnap,
-        localHash: hash,
-        descriptionPersistence: true,
-      }),
-    ).toBe(true);
-
-    // 3. 源站清空简介时，不应跳过，需推去同步清空
-    expect(
-      pushSync.shouldSkipLocalPush({
-        shop: { contentHashFull: hash, syncState: "ready", description: "停业公告：老用户联系 TG" },
-        snapshot: { ...emptyItemsSnap, description: "" },
-        localHash: hash,
-        descriptionPersistence: true,
-      }),
-    ).toBe(false);
-
-    // 4. 远端尚未迁移 0005（descriptionPersistence === false）时跳过，避免浪费 D1 写配额
-    expect(
-      pushSync.shouldSkipLocalPush({
-        shop: { contentHashFull: hash, syncState: "ready" },
-        snapshot: emptyItemsSnap,
-        localHash: hash,
-        descriptionPersistence: false,
-      }),
-    ).toBe(true);
-
-    // 5. 旧版 fields=sync 尚未下发 shop.description 时，仅在显式开启 backfillDescription 且本地非空时推
-    expect(
-      pushSync.shouldSkipLocalPush({
-        shop: { contentHashFull: hash, syncState: "ready" },
-        snapshot: emptyItemsSnap,
-        localHash: hash,
-        backfillDescription: false,
-      }),
-    ).toBe(true);
-    expect(
-      pushSync.shouldSkipLocalPush({
-        shop: { contentHashFull: hash, syncState: "ready" },
-        snapshot: emptyItemsSnap,
-        localHash: hash,
-        backfillDescription: true,
-      }),
-    ).toBe(false);
   });
 });

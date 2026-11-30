@@ -10,8 +10,8 @@ import { normalizeDescription } from "../adapters/fetcher";
 import { hasShopDescriptionColumn } from "../shopSystems";
 import { calculateMedian, isNonSalePlaceholderItem, normalizeOffer } from "./cleaner";
 import { prepareProductDetails, type ProductDetailBudget } from "./productDetails";
-import type { LdxpOfferVersion } from "../../../scripts/lib/missingOffers.mjs";
-import { market16688ShopKey, normalizeMarket16688Url } from "../../../scripts/lib/market16688.mjs";
+import type { LdxpOfferVersion } from "../../shared/missingOffers.mjs";
+import { market16688ShopKey, normalizeMarket16688Url } from "../../shared/market16688.mjs";
 import { offerLastSyncedAt } from "./offerSyncTimes";
 import { observeZeroStock, stockWarningDay } from "./stockObservations";
 

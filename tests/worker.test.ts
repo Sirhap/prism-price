@@ -1564,21 +1564,9 @@ describe("正式生产版 Workers + D1 核心链路测试", () => {
     expect((await env.DB.prepare("SELECT COUNT(*) AS cnt FROM offers").first<{ cnt: number }>())?.cnt).toBe(beforeOffers);
   });
 
-  it("shopApiAdapter 与 push-sync 应支持多品类、categoryList 兜底、不完整断档保护及阿里云 WAF 自动解算", async () => {
+  it("shopApiAdapter 应支持多品类与 categoryList 兜底，并滤除补差价链接", async () => {
     const { shopApiAdapter } = await import("../src/collector/adapters/shopApiAdapter");
-    const helpers = await import("../scripts/lib/shopApiHelpers.mjs");
-    // @ts-expect-error scripts/push-sync.mjs 无独立 .d.mts 声明，在此显式断言测试目标接口
-    const pushSync = (await import("../scripts/push-sync.mjs")) as {
-      fetchShopApiSnapshot(shop: { shopName?: string; shopUrl: string; telegram?: string }): Promise<unknown>;
-    };
-
-    // 1. 验证阿里云 acw_sc__v2 解算器确定性输出合法 40 位 hex cookie，无挑战文本返回空
-    expect(helpers.solveAcwScV2Cookie("<html>normal</html>")).toBe("");
-    const arg1 = "0123456789ABCDEF0123456789ABCDEF01234567";
-    const solvedCookie = helpers.solveAcwScV2Cookie(`<html><script>var arg1='${arg1}';</script></html>`);
-    expect(solvedCookie).toMatch(/^acw_sc__v2=[0-9a-f]{40}$/);
-
-    // 2. 验证 shopApiAdapter 支持多品类（card + article）以及 card 无分类为空时自动走 categoryList 兜底，并滤除补差价链接
+    // 验证 shopApiAdapter 支持多品类（card + article）以及 card 无分类为空时自动走 categoryList 兜底，并滤除补差价链接
     const realFetch = globalThis.fetch;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const targetUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -1666,43 +1654,6 @@ describe("正式生产版 Workers + D1 核心链路测试", () => {
     ]);
     expect(multiSnap.items[0].shopCategory).toBe("Cursor 专区");
 
-    // 3. 验证 push-sync.mjs 遇到 var arg1= 时可求 Cookie 后成功重发；遇到 total>collected 不完整快照时抛错拦截
-    vi.restoreAllMocks();
-    let seenAcwCookie = "";
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const targetUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const cookieHeader = (init?.headers as Record<string, string> | undefined)?.Cookie || "";
-      if (targetUrl === "https://waf-test.example/shopApi/Shop/info") {
-        if (!cookieHeader.includes("acw_sc__v2=")) {
-          return new Response(`<html><script>var arg1='${arg1}';</script></html>`, {
-            status: 200,
-            headers: { "Content-Type": "text/html" },
-          });
-        }
-        seenAcwCookie = cookieHeader;
-        return Response.json({ code: 1, data: { nickname: "穿透WAF小店", link: "https://waf-test.example/shop/ok" } });
-      }
-      if (targetUrl === "https://waf-test.example/shopApi/Shop/goodsList") {
-        return Response.json({
-          code: 1,
-          // 声明共 10 条但只返回 1 条（模拟中途截断残缺快照）
-          data: {
-            total: 10,
-            list: [{ goods_key: "only1", name: "Claude Pro 月卡", price: 140, extend: { stock_count: 5 } }],
-          },
-        });
-      }
-      throw new Error(`Unexpected url: ${targetUrl}`);
-    });
-
-    await expect(
-      pushSync.fetchShopApiSnapshot({
-        shopName: "WAF店",
-        shopUrl: "https://waf-test.example/shop/ok",
-        telegram: "",
-      }),
-    ).rejects.toThrow("快照不完整");
-    expect(seenAcwCookie).toContain(solvedCookie);
   });
 });
 

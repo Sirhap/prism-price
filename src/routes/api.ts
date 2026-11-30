@@ -52,9 +52,9 @@ import { persistShopSnapshot } from "../collector/etl/hashAndDiff";
 import { createProductDetailBudget } from "../collector/etl/productDetails";
 import { offerLastSyncedAt, readOfferObservations } from "../collector/etl/offerSyncTimes";
 import { resolveProductStockFilter, stockCatalogWindowStart, STOCK_CATALOG_WINDOW_SECONDS } from "./productStockFilter";
-import { MAX_SNAPSHOT_ITEMS } from "../../scripts/lib/syncLimits.mjs";
-import { ldxpShopKey } from "../../scripts/lib/missingOffers.mjs";
-import { MARKET16688_HOST, MARKET16688_HOSTS, MARKET16688_MISSING_LIMIT, isMarket16688OfferKey, market16688ShopKey, normalizeMarket16688Url } from "../../scripts/lib/market16688.mjs";
+import { MAX_SNAPSHOT_ITEMS } from "../shared/syncLimits.mjs";
+import { ldxpShopKey } from "../shared/missingOffers.mjs";
+import { MARKET16688_HOST, MARKET16688_HOSTS, MARKET16688_MISSING_LIMIT, isMarket16688OfferKey, market16688ShopKey, normalizeMarket16688Url } from "../shared/market16688.mjs";
 import { hasStockObservations, stockWarning, stockWarningDay } from "../collector/etl/stockObservations";
 import {
   calculateMedian,

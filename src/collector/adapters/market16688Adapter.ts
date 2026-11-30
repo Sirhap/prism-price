@@ -1,6 +1,6 @@
 import type { RawOfferItem, RawShopSnapshot, ShopRecord } from '../../types';
 import type { ShopAdapter } from './fetcher';
-import { MARKET16688_ORIGIN, market16688ShopKey, normalizeMarket16688Url } from '../../../scripts/lib/market16688.mjs';
+import { MARKET16688_ORIGIN, market16688ShopKey, normalizeMarket16688Url } from '../../shared/market16688.mjs';
 
 /** 16688 的列表接口未返回总数，只允许以部分结果更新，不能据此删除旧商品。 */
 export const market16688Adapter: ShopAdapter = {

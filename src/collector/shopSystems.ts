@@ -1,4 +1,4 @@
-import { MARKET16688_HOSTS } from "../../scripts/lib/market16688.mjs";
+import { MARKET16688_HOSTS } from "../shared/market16688.mjs";
 
 /** 店铺使用的发卡系统，与采集适配器相互独立。unknown 表示没有识别依据。 */
 export const SHOP_SYSTEMS = {

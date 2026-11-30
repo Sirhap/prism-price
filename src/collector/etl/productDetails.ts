@@ -1,5 +1,5 @@
 import type { RawOfferItem } from "../../types";
-import { MARKET16688_HOSTS, MARKET16688_ORIGIN } from "../../../scripts/lib/market16688.mjs";
+import { MARKET16688_HOSTS, MARKET16688_ORIGIN } from "../../shared/market16688.mjs";
 import { classifyProduct, isNonSalePlaceholderItem, needsProductDetail, type ProductClassification } from "./cleaner";
 
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;

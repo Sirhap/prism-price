@@ -74,7 +74,7 @@
 
 ```mermaid
 flowchart LR
-  S["Public Storefronts<br/>(LDXP / CatFK / 16688 / Dujiaoka)"] --> C["Adapters & Local Sync<br/>(src/collector + local-sync)"]
+  S["Public Storefronts<br/>(LDXP / CatFK / 16688 / Dujiaoka)"] --> C["Adapters & Local Sync<br/>(src/collector + ldxp-sync-kit)"]
   C --> E["ETL Cleaner & Brand Rules<br/>(src/config/brand-rules.json)"]
   E --> D[("Cloudflare D1 /<br/>Self-Hosted SQLite")]
   D --> W["TypeScript Worker<br/>(src/index.ts)"]
@@ -103,8 +103,9 @@ npm run dev
 
 ```bash
 npm test             # Vitest + Cloudflare Workers pool suite
-npm run test:sync    # Node integration & sync checks
+npm run test:node    # Node checks for public assets and admin UI
 npm run typecheck    # TypeScript strict check (tsc --noEmit)
+npm run verify:contract  # Shared contract parity with ldxp-sync-kit
 ```
 
 ---
@@ -135,7 +136,9 @@ npm run typecheck    # TypeScript strict check (tsc --noEmit)
 - [`migrations/`](migrations/) — Cloudflare D1 / SQLite schema migrations.
 - [`tests/`](tests/) — Vitest Workers-pool tests (`i18n`, search, collector, SEO, APIs) and Node check scripts.
 - [`deploy/huoshan/`](deploy/huoshan/README.md) — Self-hosted Miniflare/`workerd` runner, systemd units, Nginx config, and online SQLite backup scripts.
-- [`local-sync/`](local-sync/) — Local synchronization utilities (standalone version: [ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit)).
+- [`contract/`](contract/) — Files shared with the sync tool plus `verify.mjs`, which checks them against [`contract/sync-contract.json`](contract/sync-contract.json).
+- [`src/shared/`](src/shared/) — Server-side runtime half of the sync contract (16688 platform keys, LDXP offer versions, snapshot limits).
+- **Sync tooling** — Collection and incremental push live only in [ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit); this repository receives pushes through `POST /api/ingest`.
 - [`BRAND-RULES.md`](BRAND-RULES.md) — Specification for brand & category regex rules in `src/config/brand-rules.json`.
 - [`INTEGRATION-CODES.md`](INTEGRATION-CODES.md) — Rules for extracting and displaying store integration/distribution codes.
 
