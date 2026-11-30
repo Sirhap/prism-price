@@ -29,12 +29,11 @@
 - [Server Locale Resolver](src/i18n/locale.ts): `zh` / `en` detection from `?lang=`, cookie, `CF-IPCountry`, and `Accept-Language`
 - [Brand Rules Config](src/config/brand-rules.json): Declarative product categorization and deduplication rules
 - [Frontend i18n Dictionary](public/i18n.js): Bilingual UI translation map for web pages and comparison cards
-- [Sync Contract](contract/sync-contract.json): Checksummed files shared with ldxp-sync-kit, verified by `contract/verify.mjs`
-- [Server Sync Contract Code](src/shared/): 16688 platform keys, LDXP offer versions, and snapshot limits used by ingest routes
+- [Server Ingest Helpers](src/shared/): 16688 platform keys, LDXP offer versions, and snapshot limits used by ingest routes
+- [Sync Tooling](https://github.com/Sirhap/ldxp-sync-kit): Collection and incremental push client, maintained outside this repository
 
 ## Verification Commands
 
 - `npm test`: Run Vitest suite with `@cloudflare/vitest-pool-workers`
 - `npm run test:node`: Run Node checks for public assets and admin UI (`tests/*.node-check.mjs`)
 - `npm run typecheck`: Run TypeScript compiler check (`tsc --noEmit`)
-- `npm run verify:contract`: Verify shared contract files against `contract/sync-contract.json`

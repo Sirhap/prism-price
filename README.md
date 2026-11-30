@@ -105,7 +105,6 @@ npm run dev
 npm test             # Vitest + Cloudflare Workers pool suite
 npm run test:node    # Node checks for public assets and admin UI
 npm run typecheck    # TypeScript strict check (tsc --noEmit)
-npm run verify:contract  # Shared contract parity with ldxp-sync-kit
 ```
 
 ---
@@ -136,9 +135,8 @@ npm run verify:contract  # Shared contract parity with ldxp-sync-kit
 - [`migrations/`](migrations/) — Cloudflare D1 / SQLite schema migrations.
 - [`tests/`](tests/) — Vitest Workers-pool tests (`i18n`, search, collector, SEO, APIs) and Node check scripts.
 - [`deploy/huoshan/`](deploy/huoshan/README.md) — Self-hosted Miniflare/`workerd` runner, systemd units, Nginx config, and online SQLite backup scripts.
-- [`contract/`](contract/) — Files shared with the sync tool plus `verify.mjs`, which checks them against [`contract/sync-contract.json`](contract/sync-contract.json).
-- [`src/shared/`](src/shared/) — Server-side runtime half of the sync contract (16688 platform keys, LDXP offer versions, snapshot limits).
-- **Sync tooling** — Collection and incremental push live only in [ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit); this repository receives pushes through `POST /api/ingest`.
+- [`src/shared/`](src/shared/) — Runtime helpers the ingest endpoint needs (16688 platform keys, LDXP offer versions, snapshot limits).
+- **Sync tooling** — Collection and incremental push are maintained in [github.com/Sirhap/ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit); this repository only receives pushes through `POST /api/ingest`.
 - [`BRAND-RULES.md`](BRAND-RULES.md) — Specification for brand & category regex rules in `src/config/brand-rules.json`.
 - [`INTEGRATION-CODES.md`](INTEGRATION-CODES.md) — Rules for extracting and displaying store integration/distribution codes.
 

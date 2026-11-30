@@ -35,9 +35,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "audit:integration-codes": "node scripts/audit-integration-codes.mjs",
-    "test:node": "node --test tests/*.node-check.mjs",
-    "verify:contract": "node contract/verify.mjs",
-    "verify:contract:against-sync-kit": "node contract/verify.mjs --against=../ldxp-sync-kit"
+    "test:node": "node --test tests/*.node-check.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",
