@@ -90,23 +90,29 @@ systemctl restart "$unit"
 "$node" "$release/deploy/huoshan/wait-ready.mjs"
 systemctl is-active "$unit"
 
-# IPv6 egress to the Cloudflare edge is broken on this host, so pin IPv4 and
-# allow more time than the ~1-3s the public round trip normally takes.
-fetch=(curl --noproxy '*' --silent --show-error --retry 2 --retry-delay 1 --max-time 20 -4 -A Mozilla/5.0)
+# IPv6 egress to the Cloudflare edge is unreachable on this host and the IPv4
+# path can be throttled, so pin IPv4, retry stalls, and bound the wait.
+fetch=(curl --noproxy '*' --silent --show-error --retry 3 --retry-delay 2 --retry-all-errors --max-time 45 -4 -A Mozilla/5.0)
 for endpoint in http://127.0.0.1:8787 https://parity.sirhao.top; do
   "${fetch[@]}" --fail "$endpoint/?lang=zh&release=$name" -o home.html
   "${fetch[@]}" --fail "$endpoint/admin/?release=$name" -o admin.html
   for asset in $(grep -Eo '/admin/admin\.[a-f0-9]{12}\.(js|css)' "$release/public/admin/index.html"); do
     grep -Fq "$asset" admin.html
-    "${fetch[@]}" --fail "$endpoint$asset" -o asset.check
-    cmp asset.check "$release/public$asset"
+    # Byte comparison runs against the local origin: the public path is the same
+    # release behind Cloudflare/OpenResty and is often too slow to pull assets.
+    if [[ "$endpoint" == http://127.0.0.1:8787 ]]; then
+      "${fetch[@]}" --fail "$endpoint$asset" -o asset.check
+      cmp asset.check "$release/public$asset"
+    fi
   done
   for asset in styles.css app.js i18n.js select-picker.js sponsors.js sponsor-crop.js; do
     # Probe the URL used by the real page, including its cache-busting version.
     asset_url="$(grep -m1 -Eo "/${asset%.*}\\.${asset##*.}(\?v=[a-zA-Z0-9._-]+)?" "$release/public/index.html")"
     grep -Fq "$asset_url" home.html
-    "${fetch[@]}" --fail "$endpoint$asset_url" -o asset.check
-    cmp asset.check "$release/public/$asset"
+    if [[ "$endpoint" == http://127.0.0.1:8787 ]]; then
+      "${fetch[@]}" --fail "$endpoint$asset_url" -o asset.check
+      cmp asset.check "$release/public/$asset"
+    fi
   done
   "${fetch[@]}" --fail "$endpoint/api/products?pageSize=1&release=$name" |
     python3 -c 'import json,sys; assert json.load(sys.stdin)["total"] > 0'
