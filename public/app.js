@@ -621,6 +621,8 @@ const els = {
   moreFiltersPanel: document.querySelector("#moreFiltersPanel"),
   filterNoticeBar: document.querySelector("#filterNoticeBar"),
   brandChips: document.querySelector("#brandChips"),
+  brandFoldValue: document.querySelector("#brandFoldValue"),
+  filterFoldValue: document.querySelector("#filterFoldValue"),
   productView: document.querySelector("#productView"),
   shopView: document.querySelector("#shopView"),
   productList: document.querySelector("#productList"),
@@ -2273,6 +2275,11 @@ function renderActiveFilters() {
         `<button class="active-tag" type="button" data-remove-filter="${escapeHtml(key)}" aria-label="${escapeHtml(L("移除", "Remove "))}${escapeHtml(label)}">${escapeHtml(label)} <span aria-hidden="true">×</span></button>`,
     )
     .join("");
+  if (els.filterFoldValue) {
+    const activeCount = state.mode === "shop" ? 0 : tags.length;
+    els.filterFoldValue.textContent = String(activeCount);
+    els.filterFoldValue.hidden = activeCount === 0;
+  }
 }
 
 /**
@@ -2319,6 +2326,11 @@ function renderBrandChips() {
           .join("")}</div>`;
       })
       .join("");
+
+  if (els.brandFoldValue) {
+    els.brandFoldValue.textContent = state.group === "all" ? L("全部品类", "All Categories") : formatGroupLabel(state.group);
+    els.brandFoldValue.hidden = false;
+  }
 }
 
 /**
@@ -3417,6 +3429,10 @@ function bindEvents() {
     }
     syncControlsFromState();
     syncStateToUrl();
+    if (matchMedia("(max-width: 760px)").matches) {
+      const fold = els.brandChips?.closest("details");
+      if (fold) fold.open = false;
+    }
     fetchProducts(false, false, {
       cleanScope: "group",
       carriedClearedLabels: staticCleared,
@@ -3933,3 +3949,31 @@ window.addEventListener("prism:langchange", () => {
   if (!els.profileModal.hidden && state.activeProfileShopId) openShopProfile(state.activeProfileShopId);
   refreshPublicSettings();
 });
+
+/**
+ * 移动端折叠面板控制器（首页品牌雷达与筛选条）：
+ * 桌面端始终展开，窄屏默认折叠，并记住用户手动切换。
+ */
+(() => {
+  const folds = [...document.querySelectorAll("details.mobile-fold")];
+  if (folds.length === 0) return;
+  const mobile = matchMedia("(max-width: 760px)");
+  const remembered = new WeakMap();
+  const apply = () => {
+    for (const fold of folds) {
+      if (!mobile.matches) {
+        fold.open = true;
+        continue;
+      }
+      const saved = remembered.get(fold);
+      fold.open = saved === undefined ? fold.dataset.mobileOpen === "1" : saved;
+    }
+  };
+  for (const fold of folds) {
+    fold.addEventListener("toggle", () => {
+      if (mobile.matches) remembered.set(fold, fold.open);
+    });
+  }
+  apply();
+  mobile.addEventListener("change", apply);
+})();

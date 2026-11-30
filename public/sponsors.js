@@ -5,9 +5,11 @@
   const form = document.querySelector('#sponsorForm');
   const linkInput = form.elements.linkUrl;
   const result = document.querySelector('#sponsorResult');
-  const pages = document.querySelector('#sponsorPages');
-  const carousel = document.querySelector('#sponsorCarousel');
-  const carouselCard = carousel.querySelector('figure');
+  const strip = document.querySelector('#sponsorStrip');
+  const stripLink = document.querySelector('#sponsorStripLink');
+  const stripTitle = document.querySelector('#sponsorStripTitle');
+  const stripCount = document.querySelector('#sponsorStripCount');
+  const stripSteps = [...document.querySelectorAll('#sponsorStrip [data-sponsor-step]')];
   const fixedLayout = document.querySelector('.sponsor-fixed-layout');
   const fixedSlots = [...document.querySelectorAll('[data-sponsor-placement]')];
   const wide = matchMedia('(min-width: 1200px)');
@@ -22,12 +24,12 @@
   const placementControls = [...form.querySelectorAll('[name="placementType"]')];
   const maxImageSize = 5 * 1024 * 1024;
   let ads = [];
-  let index = 0;
+  let stripIndex = 0;
   let expiryTimer;
-  let rotationTimer;
+  let stripTimer;
+  let stripHovered = false;
   let fixedTimer;
   let fixedOrder = [];
-  let hovered = false;
   let fixedHovered = false;
   let requestVersion = 0;
   let enabled = false;
@@ -75,15 +77,6 @@
     caption.title = ad.title;
   }
 
-  function scheduleRotation() {
-    clearTimeout(rotationTimer);
-    if (reducedMotion.matches || hovered || carousel.matches(':focus-within') || document.hidden || !wide.matches || carouselAds().length < 2) return;
-    rotationTimer = setTimeout(() => {
-      index = (index + 1) % carouselAds().length;
-      render();
-    }, 6000);
-  }
-
   function scheduleFixedRotation() {
     if (fixedTimer || reducedMotion.matches || fixedHovered || fixedLayout.matches(':focus-within') || document.hidden || !wide.matches || fixedOrder.length < 2) return;
     fixedTimer = setTimeout(() => {
@@ -98,14 +91,50 @@
     fixedTimer = undefined;
   }
 
+  /** 顶部公告式轮播条：替代右侧轮播位，依次展示 placement=carousel 的广告。 */
+  function renderStrip() {
+    if (!strip) return;
+    const slides = carouselAds();
+    const ad = slides[stripIndex];
+    if (!ad) {
+      strip.hidden = true;
+      stripTitle.textContent = '';
+      stripLink.removeAttribute('href');
+      return;
+    }
+    strip.hidden = false;
+    const href = safeUrl(ad.linkUrl);
+    if (href) stripLink.href = href;
+    else stripLink.removeAttribute('href');
+    stripTitle.textContent = ad.title;
+    stripTitle.title = ad.title;
+    if (stripCount) stripCount.textContent = slides.length > 1 ? `${stripIndex + 1} / ${slides.length}` : '';
+    for (const step of stripSteps) step.hidden = slides.length < 2;
+    stripLink.classList.remove('is-in');
+    if (!reducedMotion.matches) {
+      void stripLink.offsetWidth;
+      stripLink.classList.add('is-in');
+    }
+  }
+
+  function scheduleStripRotation() {
+    clearTimeout(stripTimer);
+    const count = carouselAds().length;
+    if (!strip || reducedMotion.matches || stripHovered || document.hidden || count < 2) return;
+    stripTimer = setTimeout(() => {
+      stripIndex = (stripIndex + 1) % count;
+      renderStrip();
+      scheduleStripRotation();
+    }, 6000);
+  }
+
   function render() {
     clearTimeout(expiryTimer);
     const now = Date.now();
     ads = ads.filter(ad => ad.expiresAt > now);
-    const slides = carouselAds();
-    index = Math.min(index, Math.max(0, slides.length - 1));
-    carousel.hidden = slides.length === 0;
-    renderAd(carouselCard, slides[index]);
+    stripIndex = Math.min(stripIndex, Math.max(0, carouselAds().length - 1));
+    renderStrip();
+    scheduleStripRotation();
     const fixedAds = ads.filter(ad => ad.placement !== 'carousel');
     const adsById = new Map(fixedAds.map(ad => [ad.id, ad]));
     const occupied = new Set(fixedAds.map(ad => ad.placement));
@@ -119,14 +148,10 @@
       renderAd(slot.querySelector('figure'), ad);
     }
     fixedLayout.hidden = available.length === 0;
-    rail.hidden = !enabled || !wide.matches || (carousel.hidden && fixedLayout.hidden);
-    if (carousel.hidden) hovered = false;
+    rail.hidden = !enabled || !wide.matches || fixedLayout.hidden;
     if (fixedLayout.hidden) fixedHovered = false;
     if (fixedOrder.length < 2) stopFixedRotation();
     else scheduleFixedRotation();
-    pages.hidden = slides.length < 2;
-    pages.querySelector('span').textContent = `${index + 1} / ${slides.length}`;
-    scheduleRotation();
     if (!ads.length) return;
     const nextExpiry = ads.reduce((earliest, ad) => Math.min(earliest, ad.expiresAt), Infinity);
     expiryTimer = setTimeout(render, Math.min(nextExpiry - now + 50, 2_147_483_647));
@@ -142,10 +167,9 @@
       enabled = data.enabled === true;
       for (const entry of entries) entry.hidden = !enabled;
       if (!enabled && dialog.open) dialog.close();
-      const current = carouselAds()[index]?.id;
-      ads = enabled && wide.matches ? data.ads : [];
-      const slides = carouselAds();
-      index = Math.max(0, slides.findIndex(item => item.id === current));
+      const currentStrip = carouselAds()[stripIndex]?.id;
+      ads = enabled ? data.ads : [];
+      stripIndex = Math.max(0, carouselAds().findIndex(ad => ad.id === currentStrip));
       render();
     } catch (error) {
       if (version !== requestVersion) return;
@@ -253,22 +277,25 @@
       return false;
     });
   });
-  pages.addEventListener('click', event => {
-    const button = event.target.closest('[data-sponsor-step]');
-    const count = carouselAds().length;
-    if (!button || count < 2) return;
-    index = (index + Number(button.dataset.sponsorStep) + count) % count;
-    render();
-  });
-  carousel.addEventListener('mouseenter', () => { hovered = true; scheduleRotation(); });
-  carousel.addEventListener('mouseleave', () => { hovered = false; scheduleRotation(); });
-  carousel.addEventListener('focusin', scheduleRotation);
-  carousel.addEventListener('focusout', () => setTimeout(scheduleRotation, 0));
+  if (strip) {
+    for (const step of stripSteps) step.addEventListener('click', () => {
+      if (ads.length < 2) return;
+      stripIndex = (stripIndex + Number(step.dataset.sponsorStep) + ads.length) % ads.length;
+      renderStrip();
+      scheduleStripRotation();
+    });
+    const pause = () => { stripHovered = true; scheduleStripRotation(); };
+    const resume = () => { stripHovered = false; scheduleStripRotation(); };
+    strip.addEventListener('mouseenter', pause);
+    strip.addEventListener('mouseleave', resume);
+    strip.addEventListener('focusin', pause);
+    strip.addEventListener('focusout', () => setTimeout(resume, 0));
+  }
   fixedLayout.addEventListener('mouseenter', () => { fixedHovered = true; stopFixedRotation(); });
   fixedLayout.addEventListener('mouseleave', () => { fixedHovered = false; scheduleFixedRotation(); });
   fixedLayout.addEventListener('focusin', stopFixedRotation);
   fixedLayout.addEventListener('focusout', () => setTimeout(scheduleFixedRotation, 0));
-  reducedMotion.addEventListener('change', () => { stopFixedRotation(); render(); });
+  reducedMotion.addEventListener('change', () => { stopFixedRotation(); clearTimeout(stripTimer); renderStrip(); scheduleStripRotation(); render(); });
   window.addEventListener('prism:langchange', () => { render(); updatePreview(); });
   check.addEventListener('click', () => {
     if (!form.elements.code.reportValidity()) return;
@@ -330,7 +357,7 @@
   });
   const refreshIfVisible = () => {
     if (!document.hidden) void refresh();
-    else { scheduleRotation(); stopFixedRotation(); }
+    else { stopFixedRotation(); clearTimeout(stripTimer); }
   };
   wide.addEventListener('change', refreshIfVisible);
   document.addEventListener('visibilitychange', refreshIfVisible);

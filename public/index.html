@@ -33,10 +33,10 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=product-verification" />
-    <script src="/i18n.js?v=ai-assistant-2" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=sponsor-strip" />
+    <script src="/i18n.js?v=sponsor-strip" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
-    <script src="/app.js?v=product-verification" defer></script>
+    <script src="/app.js?v=sponsor-strip" defer></script>
   </head>
   <body>
     <!-- 极光与透视晶格背景层 -->
@@ -67,6 +67,18 @@
             <small data-i18n="home.brandSub">AI 与数字权益多店行情雷达</small>
           </span>
         </a>
+
+        <!-- 顶部赞助轮播条（公告式文字条，点击跳转）：并入顶栏，避免与顶栏割裂 -->
+        <aside id="sponsorStrip" class="sponsor-strip" aria-label="赞助推广" hidden>
+          <span class="sponsor-strip-tag" data-i18n="home.sponsorDisclosure">赞助</span>
+          <a id="sponsorStripLink" class="sponsor-strip-link" target="_blank" rel="sponsored noopener noreferrer">
+            <span id="sponsorStripTitle" class="sponsor-strip-title"></span>
+          </a>
+          <button type="button" class="sponsor-strip-arrow" data-sponsor-step="-1" aria-label="上一条赞助" data-i18n-aria="home.sponsorPrevious">‹</button>
+          <span id="sponsorStripCount" class="sponsor-strip-count" aria-hidden="true"></span>
+          <button type="button" class="sponsor-strip-arrow" data-sponsor-step="1" aria-label="下一条赞助" data-i18n-aria="home.sponsorNext">›</button>
+        </aside>
+
 
         <div class="masthead-actions">
           <button id="workbenchBtn" class="nav-pill" type="button" aria-label="打开收藏夹与同台对比工作台" data-i18n-aria="home.workbenchTitle" title="打开收藏夹与同台对比工作台" data-i18n-title="home.workbenchTitle">
@@ -244,16 +256,25 @@
         <div class="workspace-grid">
           <!-- 左栏：粘性品牌与品类雷达轨 -->
           <aside class="brand-rail" id="brandRail" aria-label="品牌与品类导航栏">
-            <div class="brand-rail-header">
-              <span class="brand-rail-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
-                </svg>
-              </span>
-              <strong data-i18n="home.brandRailTitle">品牌与品类雷达</strong>
-            </div>
-            <div id="brandChips" class="brand-chips" aria-label="品牌分组"></div>
+            <details class="mobile-fold brand-fold" open>
+              <summary class="fold-summary">
+                <span class="fold-summary-label" data-i18n="home.brandRailTitle">品牌与品类雷达</span>
+                <span class="fold-summary-value" id="brandFoldValue" hidden></span>
+                <span class="fold-chevron" aria-hidden="true"></span>
+              </summary>
+              <div class="fold-body">
+                <div class="brand-rail-header">
+                  <span class="brand-rail-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+                    </svg>
+                  </span>
+                  <strong data-i18n="home.brandRailTitle">品牌与品类雷达</strong>
+                </div>
+                <div id="brandChips" class="brand-chips" aria-label="品牌分组"></div>
+              </div>
+            </details>
           </aside>
 
           <!-- 右栏：主比价舞台 -->
@@ -280,34 +301,43 @@
 
               <!-- 找商品筛选条 -->
               <div id="productControlsWrap" class="product-controls-wrap">
-                <div id="primaryFilters" class="filter-selects"></div>
-                <div class="filter-field custom-price-field" role="group" aria-labelledby="customPriceLabel">
-                  <span id="customPriceLabel" data-i18n="home.customPriceLabel">自定义价格（¥）</span>
-                  <div class="custom-price-range">
-                    <input id="customMinPrice" type="number" min="0" max="999999" step="1" inputmode="decimal" placeholder="最低" data-i18n-placeholder="home.customMinPlaceholder" aria-label="自定义最低价格" data-i18n-aria="home.customMinAria" />
-                    <span class="custom-price-sep" aria-hidden="true">~</span>
-                    <input id="customMaxPrice" type="number" min="0" max="999999" step="1" inputmode="decimal" placeholder="最高" data-i18n-placeholder="home.customMaxPlaceholder" aria-label="自定义最高价格" data-i18n-aria="home.customMaxAria" />
-                    <button id="applyCustomPriceBtn" class="quick-chip" type="button" data-i18n="home.applyBtn">应用</button>
+                <details class="mobile-fold filter-fold" open>
+                  <summary class="fold-summary">
+                    <span class="fold-summary-label" data-i18n="home.filtersTitle">筛选条件</span>
+                    <span class="fold-summary-value" id="filterFoldValue" hidden></span>
+                    <span class="fold-chevron" aria-hidden="true"></span>
+                  </summary>
+                  <div class="fold-body">
+                    <div id="primaryFilters" class="filter-selects"></div>
+                    <div class="filter-field custom-price-field" role="group" aria-labelledby="customPriceLabel">
+                      <span id="customPriceLabel" data-i18n="home.customPriceLabel">自定义价格（¥）</span>
+                      <div class="custom-price-range">
+                        <input id="customMinPrice" type="number" min="0" max="999999" step="1" inputmode="decimal" placeholder="最低" data-i18n-placeholder="home.customMinPlaceholder" aria-label="自定义最低价格" data-i18n-aria="home.customMinAria" />
+                        <span class="custom-price-sep" aria-hidden="true">~</span>
+                        <input id="customMaxPrice" type="number" min="0" max="999999" step="1" inputmode="decimal" placeholder="最高" data-i18n-placeholder="home.customMaxPlaceholder" aria-label="自定义最高价格" data-i18n-aria="home.customMaxAria" />
+                        <button id="applyCustomPriceBtn" class="quick-chip" type="button" data-i18n="home.applyBtn">应用</button>
+                      </div>
+                    </div>
+                    <div class="product-stock-option">
+                      <label class="product-stock-filter" for="hideRecentOutOfStockInput">
+                        <input id="hideRecentOutOfStockInput" type="checkbox" checked aria-describedby="productStockFilterNote" />
+                        <span data-i18n="home.hideRecentOutOfStock">隐藏近 24 小时缺货报价</span>
+                      </label>
+                      <label class="product-stock-filter" for="hideLastSyncOutOfStockInput">
+                        <input id="hideLastSyncOutOfStockInput" type="checkbox" aria-describedby="productStockFilterNote" />
+                        <span data-i18n="home.hideLastSyncOutOfStock">隐藏上次同步缺货报价</span>
+                      </label>
+                      <span id="productStockFilterNote" data-i18n="home.productStockFilterNote">打烊报价也按所选时间范围过滤。采集结果可能有误差，请以店铺为准。</span>
+                    </div>
+                    <div class="filter-actions">
+                      <button id="resetFiltersBtn" class="quick-chip quick-chip-reset" type="button" data-i18n="home.resetFilters" hidden>清空筛选</button>
+                      <details class="facet-help">
+                        <summary data-i18n="home.facetHelp">筛选说明</summary>
+                        <p data-i18n="home.facetHelpText">计数表示只更改该项后的商品组数。切换品牌或类型会清除不兼容的筛选。预设价格含下限、不含上限。</p>
+                      </details>
+                    </div>
                   </div>
-                </div>
-                <div class="product-stock-option">
-                  <label class="product-stock-filter" for="hideRecentOutOfStockInput">
-                    <input id="hideRecentOutOfStockInput" type="checkbox" checked aria-describedby="productStockFilterNote" />
-                    <span data-i18n="home.hideRecentOutOfStock">隐藏近 24 小时缺货报价</span>
-                  </label>
-                  <label class="product-stock-filter" for="hideLastSyncOutOfStockInput">
-                    <input id="hideLastSyncOutOfStockInput" type="checkbox" aria-describedby="productStockFilterNote" />
-                    <span data-i18n="home.hideLastSyncOutOfStock">隐藏上次同步缺货报价</span>
-                  </label>
-                  <span id="productStockFilterNote" data-i18n="home.productStockFilterNote">打烊报价也按所选时间范围过滤。采集结果可能有误差，请以店铺为准。</span>
-                </div>
-                <div class="filter-actions">
-                  <button id="resetFiltersBtn" class="quick-chip quick-chip-reset" type="button" data-i18n="home.resetFilters" hidden>清空筛选</button>
-                  <details class="facet-help">
-                    <summary data-i18n="home.facetHelp">筛选说明</summary>
-                    <p data-i18n="home.facetHelpText">计数表示只更改该项后的商品组数。切换品牌或类型会清除不兼容的筛选。预设价格含下限、不含上限。</p>
-                  </details>
-                </div>
+                </details>
               </div>
 
               <div id="moreFiltersPanel" class="more-filters-panel" hidden></div>
@@ -374,21 +404,6 @@
             <div class="sponsor-rail-header">
               <h2 id="sponsorRailTitle" data-i18n="home.sponsorTitle">赞助推广</h2>
             </div>
-            <section class="sponsor-placement" id="sponsorCarousel" aria-labelledby="sponsorCarouselTitle" hidden>
-              <div class="sponsor-placement-header">
-                <h3 id="sponsorCarouselTitle" data-i18n="home.sponsorCarousel">轮播推广</h3>
-                <span class="sponsor-disclosure" data-i18n="home.sponsorDisclosure">赞助</span>
-              </div>
-              <figure class="sponsor-card" hidden>
-                <img width="320" height="240" alt="" decoding="async">
-                <figcaption></figcaption>
-              </figure>
-              <div id="sponsorPages" class="sponsor-pages" hidden>
-                <button type="button" data-sponsor-step="-1" aria-label="上一条赞助" data-i18n-aria="home.sponsorPrevious">‹</button>
-                <span></span>
-                <button type="button" data-sponsor-step="1" aria-label="下一条赞助" data-i18n-aria="home.sponsorNext">›</button>
-              </div>
-            </section>
             <div class="sponsor-fixed-layout" hidden>
               <section class="sponsor-placement" data-sponsor-placement="fixed-1" aria-label="固定位 1" data-i18n-aria="home.sponsorFixed1" hidden>
                 <div class="sponsor-placement-header"><h3 data-i18n="home.sponsorFixed1">固定位 1</h3><span class="sponsor-disclosure" data-i18n="home.sponsorDisclosure">赞助</span></div>
@@ -638,7 +653,7 @@
       </section>
     </div>
     <script src="/sponsor-crop.js?v=sponsor-4x3" defer></script>
-    <script src="/sponsors.js?v=sponsor-auto-approve" defer></script>
+    <script src="/sponsors.js?v=sponsor-strip" defer></script>
     <script src="/ai-assistant.js?v=product-verification" defer></script>
   </body>
 </html>

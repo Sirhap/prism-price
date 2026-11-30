@@ -60,6 +60,7 @@
 
     // 首页工作台与筛选
     "home.brandRailTitle": "Brands & Categories",
+    "home.filtersTitle": "Filters",
     "home.sponsorTitle": "Sponsorship",
     "home.sponsorDisclosure": "Sponsored",
     "home.sponsorCarousel": "Featured sponsors",

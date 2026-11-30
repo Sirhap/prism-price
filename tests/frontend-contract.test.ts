@@ -153,6 +153,44 @@ describe("前端静态资源与前后端契约对齐验证", () => {
     expect(js).toContain("GROUP_VISUAL_META");
   });
 
+  it("移动端折叠面板与顶部赞助轮播条应脱离桌面宽度限制", async () => {
+    const home = await SELF.fetch("http://localhost/");
+    const html = await home.text();
+    for (const fold of ["brand-fold", "filter-fold"]) {
+      expect(html).toContain(`class="mobile-fold ${fold}"`);
+    }
+    expect(html).toContain('id="brandFoldValue"');
+    expect(html).toContain('id="filterFoldValue"');
+    // 顶部轮播条替代右侧轮播位；右侧只保留固定位，且两者都可点击跳转
+    expect(html).toContain('id="sponsorStrip"');
+    expect(html).toContain('id="sponsorStripLink"');
+    // 赞助条必须并进顶栏卡片，不能单独浮在顶栏上方造成割裂
+    const mastheadStart = html.indexOf('class="masthead"');
+    const mastheadEnd = html.indexOf("</nav>", mastheadStart);
+    expect(html.slice(mastheadStart, mastheadEnd)).toContain('id="sponsorStrip"');
+    // 顶部条只展示文字，不放图片预览
+    expect(html).not.toContain('id="sponsorStripThumb"');
+    expect(html).toContain('rel="sponsored noopener noreferrer"');
+    expect(html).toContain('class="sponsor-rail"');
+    expect(html).toContain('class="sponsor-fixed-layout"');
+    expect(html).not.toContain('id="sponsorCarousel"');
+    expect(html).not.toContain('id="sponsorPages"');
+
+    const css = await (await SELF.fetch("http://localhost/styles.css")).text();
+    expect(css).toContain(".mobile-fold > summary");
+    expect(css).toContain(".mobile-fold[open] .fold-chevron");
+    expect(css).toContain(".sponsor-strip");
+    expect(css).toContain(".sponsor-strip-title");
+    expect(css).toContain(".sponsor-rail");
+    expect(css).not.toContain(".sponsor-pages");
+
+    // 数据必须在窄屏也加载，只是固定位仍只在桌面三栏显示
+    const sponsors = await (await SELF.fetch("http://localhost/sponsors.js")).text();
+    expect(sponsors).toContain("ads = enabled ? data.ads : []");
+    expect(sponsors).toContain("renderStrip");
+    expect(sponsors).toContain("rail.hidden = !enabled || !wide.matches || fixedLayout.hidden");
+  });
+
   it("public/styles.css 应正确分发并包含新版店铺介绍与风险提示样式", async () => {
     const res = await SELF.fetch("http://localhost/styles.css");
     expect(res.status).toBe(200);
