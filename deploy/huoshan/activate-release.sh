@@ -90,7 +90,9 @@ systemctl restart "$unit"
 "$node" "$release/deploy/huoshan/wait-ready.mjs"
 systemctl is-active "$unit"
 
-fetch=(curl --noproxy '*' --silent --show-error --retry 2 --max-time 10 -A Mozilla/5.0)
+# IPv6 egress to the Cloudflare edge is broken on this host, so pin IPv4 and
+# allow more time than the ~1-3s the public round trip normally takes.
+fetch=(curl --noproxy '*' --silent --show-error --retry 2 --retry-delay 1 --max-time 20 -4 -A Mozilla/5.0)
 for endpoint in http://127.0.0.1:8787 https://parity.sirhao.top; do
   "${fetch[@]}" --fail "$endpoint/?lang=zh&release=$name" -o home.html
   "${fetch[@]}" --fail "$endpoint/admin/?release=$name" -o admin.html
