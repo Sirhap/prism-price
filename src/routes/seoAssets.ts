@@ -68,6 +68,9 @@ function staticCoreEntries(): SitemapEntry[] {
     { loc: `${SITE_ORIGIN}/catalog/products/`, changefreq: "daily", priority: "0.85" },
     { loc: `${SITE_ORIGIN}/catalog/brands/`, changefreq: "daily", priority: "0.85" },
     { loc: `${SITE_ORIGIN}/catalog/integration-codes/`, changefreq: "daily", priority: "0.85" },
+    { loc: `${SITE_ORIGIN}/privacy/`, changefreq: "weekly", priority: "0.6" },
+    { loc: `${SITE_ORIGIN}/terms/`, changefreq: "weekly", priority: "0.6" },
+    { loc: `${SITE_ORIGIN}/contact/`, changefreq: "weekly", priority: "0.6" },
   ];
 
   const brandPages: SitemapEntry[] = PRODUCT_GROUPS.map((group) => ({
@@ -230,6 +233,9 @@ function buildCoreLlmsMarkdown(): string {
 - [公开店铺目录](${SITE_ORIGIN}/catalog/shops/): 全部已收录卡网店铺档案（含系统类型、商品数、公开对接码与脱敏简介）。
 - [AI 与数字商品目录](${SITE_ORIGIN}/catalog/products/): 按同款规格聚合的多店比价详情页。
 - [店铺对接码专题目录](${SITE_ORIGIN}/catalog/integration-codes/): 汇总已识别公开对接码或分销码的卡网店铺。
+- [隐私政策](${SITE_ORIGIN}/privacy/): 说明公开快照范围、本地存储与语言 Cookie、隐私脱敏及第三方跳转边界。
+- [服务条款与免责声明](${SITE_ORIGIN}/terms/): 明确只读比价定位、非交易免责声明、商家收录与赞助规范及下架申诉规则。
+- [联系我们与商务合作](${SITE_ORIGIN}/contact/): 汇总商家赞助投放、店铺收录与下架申诉及安全反馈官方渠道。
 
 ## 核心品牌比价专题
 

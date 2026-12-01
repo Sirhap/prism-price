@@ -274,7 +274,7 @@ ${breadcrumbHtml}
 ${options.content}
 <footer>
   <p>本站仅做公开卡网店铺信息收录与多店参考报价展示，不参与交易；实际价格、库存和售后以源站店铺页面为准。</p>
-  <p>快捷入口：<a href="/">返回比价搜索台</a> · <a href="/guide/ai-pricing/">ChatGPT/Codex/Claude/Gemini 对比指南</a> · <a href="/guide/integration-codes/">对接码说明</a> · <a href="/guide/open-store/">开店入驻指南</a></p>
+  <p>快捷入口：<a href="/">返回比价搜索台</a> · <a href="/guide/ai-pricing/">ChatGPT/Codex/Claude/Gemini 对比指南</a> · <a href="/guide/integration-codes/">对接码说明</a> · <a href="/guide/open-store/">开店入驻指南</a> · <a href="/privacy/">隐私政策</a> · <a href="/terms/">服务条款</a> · <a href="/contact/">联系与合作</a></p>
 </footer>
 </article>
 </main>

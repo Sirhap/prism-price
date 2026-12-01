@@ -19,6 +19,9 @@
     "nav.catalogProducts": "Product Directory",
     "nav.catalogBrands": "Brand Directory",
     "nav.codeDirectory": "Code Directory",
+    "nav.privacy": "Privacy Policy",
+    "nav.terms": "Terms",
+    "nav.contact": "Contact",
     "nav.breadcrumbHome": "PRISM Home",
 
     // 页面标题（用于前端手动切换语言时实时更新 document.title）
@@ -29,6 +32,9 @@
     "pageTitle./guide/integration-codes/": "Store Integration Code Guide | PRISM Parity",
     "pageTitle./guide/open-store/": "Store Onboarding & Indexing Guide | PRISM Parity",
     "pageTitle./open-store-guide/": "3-Step Store Setup & Supplier Guide | PRISM Parity",
+    "pageTitle./privacy/": "Privacy Policy | PRISM Parity",
+    "pageTitle./terms/": "Terms of Service & Disclaimer | PRISM Parity",
+    "pageTitle./contact/": "Contact & Sponsorship | PRISM Parity",
 
     // 首页顶栏与 Hero
     "home.brandName": "PRISM Parity",
@@ -137,6 +143,9 @@
     "home.footerShops": "Shops",
     "home.footerProducts": "Products",
     "home.footerOpenStore": "Merchant Onboarding ↗",
+    "home.footerPrivacy": "Privacy Policy",
+    "home.footerTerms": "Terms",
+    "home.footerContact": "Contact",
     "home.disclaimerHtml": "<strong>Disclaimer:</strong> PRISM only indexes publicly available storefront listings. We do not participate in transactions or guarantee goods, after-sales support, or risks. Verify details before purchasing.",
 
     // 浮条 & 弹窗
@@ -230,7 +239,66 @@
     "about.a4Html": "Follow the <a href=\"/open-store-guide/\">3-step visual setup guide</a> and register via <a href=\"/go/open-store\" target=\"_blank\" rel=\"noopener noreferrer\">LDXP Merchant Registration</a>. List clearly named products, include <code>对接码：your_code</code> in your shop bio, then click \"Submit Shop\" on the homepage.",
     "about.q5": "Are displayed prices and stock levels real-time?",
     "about.a5": "Data is aggregated from periodic public snapshots and may lag behind live store updates. PRISM is a read-only index and does not handle transactions; always verify live prices, stock, and warranty terms on the seller's page before ordering.",
-    "about.footerHtml": "PRISM Parity · <a href=\"/\">Back to Live Comparison</a> · <a href=\"/llms.txt\">LLMs Index</a>",
+    "about.footerHtml": "PRISM Parity · <a href=\"/\">Back to Live Comparison</a> · <a href=\"/privacy/\">Privacy Policy</a> · <a href=\"/terms/\">Terms</a> · <a href=\"/contact/\">Contact</a> · <a href=\"/llms.txt\">LLMs Index</a>",
+
+    // /privacy/ 页面
+    "privacy.crumb": "Privacy Policy",
+    "privacy.h1": "Privacy Policy",
+    "privacy.leadHtml": "<strong>Core Principle:</strong> PRISM Parity is a read-only search and price comparison index for public digital storefronts. No account registration or login is required, and we never collect payment cards, bank credentials, or third-party account passwords.",
+    "privacy.s1Title": "1. Information We Process",
+    "privacy.s1Item1Html": "<strong>Public Storefront Snapshots:</strong> We aggregate publicly listed product titles, specs, reference prices, stock status, and public shop descriptions strictly for side-by-side comparison.",
+    "privacy.s1Item2Html": "<strong>Voluntary Submissions:</strong> When you submit a storefront via \"Submit Shop\" or upload a sponsorship listing, we store the submitted public URL, optional integration code, and sponsorship creative (title, link, image) for review and display.",
+    "privacy.s1Item3Html": "<strong>AI Assistant Queries:</strong> Messages sent to the optional floating AI search assistant are used only to match indexed products, shops, and guides. Do not enter personal sensitive information or private keys.",
+    "privacy.s2Title": "2. Local Storage & Cookies",
+    "privacy.s2Item1Html": "<strong>Language Preference Cookie (<code>ldxp_lang</code>):</strong> Switching between Chinese and English writes a 1-year <code>ldxp_lang</code> cookie and mirrors the preference locally so your chosen language persists.",
+    "privacy.s2Item2Html": "<strong>Browser Preferences:</strong> Light/dark theme settings, saved bookmarks, and your side-by-side comparison tray stay locally in browser <code>localStorage</code> and are not tied to personal identity profiles.",
+    "privacy.s3Title": "3. Access Logs, Locale Detection & Security",
+    "privacy.s3Desc": "To keep the service reliable and prevent scraping abuse, the server may process basic technical request fields (request path, timestamp, IP country/region code, User-Agent, and aggregate counters). Edge locale routing reads country headers only to select default Chinese or English UI and never sells personal browsing histories.",
+    "privacy.s4Title": "4. Contact Redaction & Privacy Safeguards",
+    "privacy.s4Desc": "To reduce exposure of private messaging handles, all public APIs, server-rendered catalog pages (/catalog/*), XML sitemaps, and /llms*.txt endpoints automatically redact private social contacts such as Telegram handles prior to output.",
+    "privacy.s5Title": "5. Third-Party Outbound Links",
+    "privacy.s5Desc": "Outbound product links, merchant storefront URLs, onboarding portals, and sponsored placements lead to independent third-party websites. Once you leave PRISM Parity, the destination site's own privacy policy and cookie practices apply.",
+    "privacy.s6Title": "6. Corrections, Removal Requests & Contact",
+    "privacy.s6Html": "If you are a storefront operator or rights holder requesting updates, redaction, or removal of an indexed listing—or have privacy questions—please review our official channels on the <a href=\"/contact/\">Contact &amp; Sponsorship page</a>.",
+    "privacy.footerHtml": "PRISM Parity · <a href=\"/\">Home</a> · <a href=\"/about/\">About</a> · <a href=\"/terms/\">Terms</a> · <a href=\"/contact/\">Contact</a>",
+
+    // /terms/ 页面
+    "terms.crumb": "Terms of Service & Disclaimer",
+    "terms.h1": "Terms of Service & Disclaimer",
+    "terms.leadHtml": "<strong>Notice:</strong> By accessing or using PRISM Parity, you agree to these terms. PRISM Parity operates solely as a read-only public storefront index and reference comparison site; we do not sell goods or broker transactions.",
+    "terms.s1Title": "1. Read-Only Indexing & Non-Transaction Disclaimer",
+    "terms.s1Item1Html": "<strong>Public Snapshots Only:</strong> Listed storefronts, product names, specs, reference prices, and integration codes come from periodic snapshots of publicly accessible web pages for informational comparison only.",
+    "terms.s1Item2Html": "<strong>No Transaction or Warranty Liability:</strong> PRISM Parity does not provide purchasing, escrow, payment processing, or after-sales support, and makes no warranty regarding merchant legitimacy, product quality, account stability, fulfillment, or disputes.",
+    "terms.s1Item3Html": "<strong>Live Verification Required:</strong> Prices, stock, and availability may change between snapshots. Always verify live pricing, delivery terms, and refund policies on the seller's own page before purchasing.",
+    "terms.s2Title": "2. Merchant Submissions & Sponsorship Rules",
+    "terms.s2Item1Html": "<strong>Store Submissions:</strong> Submitted storefronts must be lawful, publicly accessible URLs. Phishing pages, malicious redirects, fraudulent sites, and unlawful listings are strictly prohibited.",
+    "terms.s2Item2Html": "<strong>Sponsored Disclosure & Review:</strong> Top carousel strips and fixed sponsor cards are clearly labeled \"Sponsored\" to separate them from organic price rankings. Advertisers are solely responsible for their titles, target links, and creatives; PRISM Parity reserves the right to review, reject, or remove any listing at any time.",
+    "terms.s3Title": "3. Prohibited Abuse",
+    "terms.s3Desc": "You may not run abusive high-frequency scraping, bypass rate limits, attempt unauthorized access to admin endpoints (/admin/, /api/admin/*), or disrupt site availability.",
+    "terms.s4Title": "4. Intellectual Property & Takedown Requests",
+    "terms.s4Html": "Brand names and product labels displayed on PRISM Parity are used solely for objective categorization and comparison; all trademarks belong to their respective owners. To report infringement or request removal of your storefront index, please submit the URLs and ownership details via our <a href=\"/contact/\">Contact page</a>.",
+    "terms.footerHtml": "PRISM Parity · <a href=\"/\">Home</a> · <a href=\"/about/\">About</a> · <a href=\"/privacy/\">Privacy Policy</a> · <a href=\"/contact/\">Contact</a>",
+
+    // /contact/ 页面
+    "contact.crumb": "Contact & Sponsorship",
+    "contact.h1": "Contact & Sponsorship",
+    "contact.lead": "PRISM Parity offers self-serve merchant listing and sponsorship workflows, plus official GitHub channels for data corrections, takedown requests, and security disclosures.",
+    "contact.card1Title": "1. Merchant Sponsorship & Placements",
+    "contact.card1Desc": "Choose between the Top Carousel announcement bar and Fixed Sponsor Cards (4:3 visual slots). Obtain a PRISM- authorization code first, then open \"Sponsor\" in the homepage header to upload your title, URL, and creative for review.",
+    "contact.card1Primary": "Open Homepage Sponsor Entry",
+    "contact.card1Secondary": "Get Sponsor Auth Code ↗",
+    "contact.card2Title": "2. Shop Indexing, Corrections & Removal",
+    "contact.card2Desc": "Submit new public storefronts directly via \"Submit Shop\" on the homepage. For listing corrections, broken links, brand reclassification, or storefront removal requests, please open a ticket on GitHub Issues.",
+    "contact.card2Primary": "Open GitHub Issue ↗",
+    "contact.card2Secondary": "Store Onboarding Guide",
+    "contact.card3Title": "3. Security & Privacy Advisories",
+    "contact.card3Desc": "If you discover an injection vulnerability, SSRF adapter risk, secret exposure, or unredacted private contact data, please report it privately via GitHub Security Advisories instead of posting exploit details publicly.",
+    "contact.card3Primary": "Submit Security Advisory ↗",
+    "contact.checklistTitle": "Recommended Details for Correction or Takedown Requests",
+    "contact.checklist1": "The affected PRISM Parity page URL (such as a shop profile or product page) and the source storefront URL;",
+    "contact.checklist2": "A clear description of the request (e.g., closed shop removal, updated integration code, category fix, or rights claim);",
+    "contact.checklist3": "Relevant ownership or authorization proof when requesting rights-based takedowns or storefront removal.",
+    "contact.footerHtml": "PRISM Parity · <a href=\"/\">Home</a> · <a href=\"/about/\">About</a> · <a href=\"/privacy/\">Privacy Policy</a> · <a href=\"/terms/\">Terms</a>",
 
     // /guide/ 索引页
     "guide.crumb": "User Guide",
@@ -512,6 +580,9 @@
     "/guide/integration-codes/": "卡网店铺对接码（分销码）查询与标注指南 | 棱镜比价",
     "/guide/open-store/": "卡网开店与联动小铺开店入驻收录指南 | 棱镜比价",
     "/open-store-guide/": "联动小铺开店与对接货源指南 · 棱镜比价",
+    "/privacy/": "隐私政策 | 棱镜比价",
+    "/terms/": "服务条款与免责声明 | 棱镜比价",
+    "/contact/": "联系我们与商务合作 | 棱镜比价",
   };
 
   let initialZhPageTitle = null;

@@ -111,6 +111,9 @@ describe("国际化语言检测与响应改写", () => {
       ["/guide/integration-codes/", "Store Integration Code Directory & Formatting Guide | PRISM Parity"],
       ["/guide/open-store/", "Store Onboarding & Indexing Guide | PRISM Parity"],
       ["/open-store-guide/", "3-Step Store Setup & Supplier Connection Guide | PRISM Parity"],
+      ["/privacy/", "Privacy Policy | PRISM Parity"],
+      ["/terms/", "Terms of Service & Disclaimer | PRISM Parity"],
+      ["/contact/", "Contact & Sponsorship | PRISM Parity"],
     ];
 
     for (const [path, expectedTitle] of cases) {

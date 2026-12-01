@@ -59,7 +59,7 @@ bash deploy/huoshan/deploy.sh --ref HEAD --apply --expect <当前版本目录名
 
 上线访客时间筛选及爬虫拦截前，先备份生产 SQLite，再按顺序应用 `0011_visit_logs_day_ip_index.sql` 和 `0012_crawler_access.sql`（按当前库已应用的迁移跳过）。黑名单只信任 `CF-Connecting-IP`，须先确认源站只接受可信 Cloudflare 回源，或由 OpenResty 丢弃直连请求携带的该头部。若配置了公开页面/API 的边缘缓存，也应确认这些请求会到达应用，否则命中缓存的请求既不会拦截也不会被记录。
 
-自动规则在公开页面及公开 API 的 GET/HEAD 请求上拦截明确的爬虫和脚本标识（包括 curl、wget），拦截返回不可缓存的 500 并保留记录，不自动写入手动 IP 黑名单。`robots.txt` 和其中显式放行的索引爬虫访问公开页面可通过 UA 规则，公开 API 仍检查 UA。用浏览器或默认 Node.js `fetch` 验证公开页面的正常响应。
+自动规则在公开页面及公开内容 API 上拦截可识别的爬虫和脚本。`robots.txt` 声明搜索引擎可抓取公开页面和站点地图。应用在这些路径的 GET/HEAD 请求中按完整搜索爬虫 UA 标识放行，该标识不验证客户端身份。公开 API 仍拦截搜索爬虫。拦截返回不可缓存的 500 并保留记录。指定同步读取在密钥通过校验后可以放行。用浏览器或默认 Node.js `fetch` 验证公开页面的正常响应。
 
 同步客户端用现有的 Bearer 密钥读取 `GET /api/shops` 和 `GET /api/shops/:id/products`，校验通过后可跳过访客 UA 规则和 IP 黑名单。带 Bearer 凭据的同步读取响应禁止缓存。同步预览在配置密钥后也使用这一鉴权。
 

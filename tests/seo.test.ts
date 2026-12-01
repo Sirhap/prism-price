@@ -12,11 +12,8 @@ describe('静态 SEO 内容', () => {
     expect(json).toBeTruthy();
     expect(JSON.parse(json!)).toMatchObject({ '@type': 'WebSite', url: 'https://parity.sirhao.top/' });
   });
-  it('robots 和网站地图指向真实首页且不收录 API', async () => {
-    const robots = await (await SELF.fetch('http://localhost/robots.txt')).text();
+  it('网站地图包含真实首页和指南，指南可访问', async () => {
     const sitemap = await (await SELF.fetch('http://localhost/sitemap.xml')).text();
-    expect(robots).toContain('Disallow: /api/');
-    expect(robots).toContain('Sitemap: https://parity.sirhao.top/sitemap.xml');
     expect(sitemap).toContain('<loc>https://parity.sirhao.top/</loc>');
     expect(sitemap).toContain('<loc>https://parity.sirhao.top/guide/</loc>');
     const guide = await SELF.fetch('http://localhost/guide/');
@@ -42,6 +39,9 @@ describe('静态 SEO 内容', () => {
       ['/catalog/integration-codes/', '店铺对接码'],
       ['/catalog/shops/', '店铺目录'],
       ['/catalog/products/', '商品目录'],
+      ['/privacy/', '隐私政策'],
+      ['/terms/', '服务条款'],
+      ['/contact/', '联系与合作'],
     ] as const) {
       expect(footerHtml).toContain(`href="${href}"`);
       expect(footerHtml).toContain(label);
@@ -78,15 +78,20 @@ describe('静态 SEO 内容', () => {
     expect(jsonBlocks.some((block) => block['@type'] === 'FAQPage' && Array.isArray(block.mainEntity) && block.mainEntity.length >= 4)).toBe(true);
   });
 
-  it('robots.txt 显式放行 AI 爬虫且声明全部站点地图，动态 sitemap 覆盖 /about/、指南与品牌页', async () => {
-    const robots = await (await SELF.fetch('http://localhost/robots.txt')).text();
-    for (const bot of ['OAI-SearchBot', 'GPTBot', 'ClaudeBot', 'PerplexityBot', 'Baiduspider', 'Googlebot']) {
-      expect(robots).toContain(`User-agent: ${bot}`);
+  it('robots.txt 开放搜索索引、阻止其他爬虫，并声明站点地图', async () => {
+    const response = await SELF.fetch('http://localhost/robots.txt', { headers: { 'User-Agent': 'Googlebot/2.1' } });
+    expect(response.status).toBe(200);
+    const robots = (await response.text()).trim();
+    const [defaultRules, googleAiRules, searchRules, sitemaps] = robots.split('\n\n');
+    expect(defaultRules).toBe('User-agent: *\nDisallow: /');
+    expect(googleAiRules).toBe('User-agent: Google-Extended\nDisallow: /');
+    for (const agent of ['Googlebot', 'Bingbot', 'Baiduspider']) {
+      expect(searchRules.split('\n')).toContain(`User-agent: ${agent}`);
     }
-    expect(robots).toContain('Disallow: /admin/');
-    expect(robots).toContain('Sitemap: https://parity.sirhao.top/sitemap.xml');
-    expect(robots).toContain('Sitemap: https://parity.sirhao.top/sitemap-shops.xml');
-    expect(robots).toContain('Sitemap: https://parity.sirhao.top/sitemap-products.xml');
+    expect(searchRules.split('\n')).toContain('Disallow: /api/');
+    expect(searchRules.split('\n')).not.toContain('Disallow: /');
+    expect(sitemaps.split('\n')).toEqual(['sitemap', 'sitemap-shops', 'sitemap-products'].map(name =>
+      `Sitemap: https://parity.sirhao.top/${name}.xml`));
 
     const sitemap = await (await SELF.fetch('http://localhost/sitemap.xml')).text();
     for (const loc of [
@@ -100,6 +105,9 @@ describe('静态 SEO 内容', () => {
       'https://parity.sirhao.top/catalog/brands/ChatGPT/',
       'https://parity.sirhao.top/catalog/brands/Codex/',
       'https://parity.sirhao.top/catalog/integration-codes/',
+      'https://parity.sirhao.top/privacy/',
+      'https://parity.sirhao.top/terms/',
+      'https://parity.sirhao.top/contact/',
     ]) {
       expect(sitemap).toContain(`<loc>${loc}</loc>`);
     }
@@ -120,6 +128,9 @@ describe('静态 SEO 内容', () => {
       expect(body).toContain('联动小铺开店');
       expect(body).toContain('https://parity.sirhao.top/about/');
       expect(body).toContain('https://parity.sirhao.top/open-store-guide/');
+      expect(body).toContain('https://parity.sirhao.top/privacy/');
+      expect(body).toContain('https://parity.sirhao.top/terms/');
+      expect(body).toContain('https://parity.sirhao.top/contact/');
     }
   });
 
@@ -129,6 +140,9 @@ describe('静态 SEO 内容', () => {
       ['/guide/integration-codes/', '店铺对接码'],
       ['/guide/open-store/', '联动小铺开店'],
       ['/open-store-guide/', '开店与对接货源'],
+      ['/privacy/', '隐私政策'],
+      ['/terms/', '服务条款与免责声明'],
+      ['/contact/', '联系我们与商务合作'],
     ] as const) {
       const res = await SELF.fetch(`http://localhost${path}`);
       expect(res.status).toBe(200);

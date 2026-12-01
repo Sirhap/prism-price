@@ -205,17 +205,19 @@ describe('流量访客 IP 去重统计', () => {
       method: 'POST', headers: { 'content-type': 'application/json', origin: siteOrigin, cookie: sessionCookie },
       body: JSON.stringify({ ip: targetIp, blocked }),
     });
+    const browserHeaders = { ...crawlerHeaders, 'User-Agent': 'Mozilla/5.0' };
     expect((await SELF.fetch(`${origin}/?lang=zh&secret=should-not-be-logged`, { headers: crawlerHeaders })).status).toBe(200);
     expect((await postBlock(origin, '', true)).status).toBe(401);
     expect((await postBlock('https://other.example', cookie, true)).status).toBe(403);
     expect((await postBlock(origin, cookie, true, 'unknown')).status).toBe(400);
     expect((await postBlock(origin, cookie, true)).status).toBe(200);
 
-    const blocked = await SELF.fetch(`${origin}/api/products`, { headers: { ...crawlerHeaders, 'User-Agent': 'Mozilla/5.0' } });
+    const blocked = await SELF.fetch(`${origin}/api/products`, { headers: browserHeaders });
     expect(blocked.status).toBe(500);
     expect(blocked.headers.get('Cache-Control')).toBe('no-store');
     expect(await blocked.text()).toBe('Internal Server Error');
-    expect((await SELF.fetch(`${origin}/`, { method: 'HEAD', headers: crawlerHeaders })).status).toBe(500);
+    expect((await SELF.fetch(`${origin}/`, { method: 'HEAD', headers: browserHeaders })).status).toBe(500);
+    expect((await SELF.fetch(`${origin}/catalog/`, { headers: crawlerHeaders })).status).toBe(500);
     expect((await SELF.fetch(`${origin}/api/control/session`, { headers: { ...crawlerHeaders, cookie } })).status).toBe(200);
     expect((await SELF.fetch(`${origin}/api/products`, { headers: { 'X-Forwarded-For': ip } })).status).toBe(200);
     expect((await SELF.fetch(`${origin}/api/products`, { headers: { 'CF-Connecting-IP': '192.0.2.55' } })).status).toBe(200);
@@ -232,7 +234,7 @@ describe('流量访客 IP 去重统计', () => {
     ]));
     expect((await read('yesterday')).crawlerAccess).toMatchObject({ logs: [], blocklist: [{ ip }] });
     expect((await postBlock(origin, cookie, false)).status).toBe(200);
-    expect((await SELF.fetch(`${origin}/?lang=zh`, { headers: crawlerHeaders })).status).toBe(200);
+    expect((await SELF.fetch(`${origin}/?lang=zh`, { headers: browserHeaders })).status).toBe(200);
     const unblocked = (await read('today')).crawlerAccess;
     expect(unblocked.blocklist).toEqual([]);
     expect(unblocked.logs.some(log => log.ip === ip && log.blocked === 1 && log.isBlocked === 0)).toBe(true);
@@ -256,9 +258,22 @@ describe('流量访客 IP 去重统计', () => {
     expect((await fetchAs('/api/products', 'Mozilla/5.0', clientIp)).status).toBe(200);
     expect((await fetchAs('/api/shops?fields=sync', 'node', clientIp)).status).toBe(200);
     expect((await fetchAs('/robots.txt', 'curl/8.9.1', clientIp)).status).toBe(200);
-    expect((await fetchAs('/catalog/', 'Mozilla/5.0 (compatible; OAI-SearchBot/1.0)', otherIp)).status).toBe(200);
+    expect((await fetchAs('/catalog/', 'Mozilla/5.0 (compatible; OAI-SearchBot/1.0)', otherIp)).status).toBe(500);
     expect((await fetchAs('/catalog/', 'Mozilla/5.0 (compatible; FakeGooglebot/1.0)', otherIp)).status).toBe(500);
     expect((await fetchAs('/api/products', 'Googlebot/2.1', otherIp)).status).toBe(500);
+    const mobileGooglebot = 'Mozilla/5.0 (Linux; Android 6.0.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+    expect((await fetchAs('/', mobileGooglebot, otherIp)).status).toBe(200);
+    expect((await fetchAs('/sitemap.xml', 'Bingbot/2.0', otherIp, 'HEAD')).status).toBe(200);
+    const baiduCatalog = await fetchAs('/catalog/', 'Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)', otherIp);
+    expect(baiduCatalog.status).toBe(200);
+    expect(await baiduCatalog.text()).toContain('/catalog/shops/');
+    expect((await fetchAs('/catalog/', 'curl/8.9.1 Googlebot/2.1', otherIp)).status).toBe(500);
+    expect((await fetchAs('/catalog/', 'Googlebot/2.1 GPTBot/1.0', otherIp)).status).toBe(500);
+    expect((await fetchAs('/catalog/', 'GoogleOther/1.0', otherIp)).status).toBe(500);
+    expect((await fetchAs('/catalog/', 'Mozilla/5.0 HeadlessChrome/131.0', otherIp)).status).toBe(500);
+    expect((await fetchAs('/api/ai', 'Chrome-Lighthouse', otherIp, 'POST')).status).toBe(500);
+    expect((await fetchAs('/api/visit', 'FixtureScraper/1.0', otherIp, 'POST')).status).toBe(500);
+    expect((await fetchAs('/api/visit', 'Googlebot/2.1', otherIp, 'POST')).status).toBe(500);
 
     const response = await SELF.fetch(`${origin}/api/control/visits?range=today`, { headers: { cookie } });
     expect(response.status).toBe(200);
@@ -267,7 +282,7 @@ describe('流量访客 IP 去重统计', () => {
     expect(crawlerAccess.logs).toEqual(expect.arrayContaining([
       expect.objectContaining({ ip: clientIp, path: '/api/products', blocked: 1, isBlocked: 0, userAgent: 'curl/8.9.1' }),
       expect.objectContaining({ ip: otherIp, path: '/catalog/', method: 'HEAD', blocked: 1, isBlocked: 0 }),
-      expect.objectContaining({ ip: otherIp, path: '/catalog/', blocked: 0, userAgent: 'Mozilla/5.0 (compatible; OAI-SearchBot/1.0)' }),
+      expect.objectContaining({ ip: otherIp, path: '/catalog/', blocked: 1, userAgent: 'Mozilla/5.0 (compatible; OAI-SearchBot/1.0)' }),
     ]));
   });
 

@@ -56,6 +56,21 @@ const EN_PAGE_META: Record<string, { title: string; description: string }> = {
     description:
       "Visual 3-step guide: register your storefront, find and copy supplier integration codes, and connect suppliers in your merchant dashboard.",
   },
+  "/privacy/": {
+    title: "Privacy Policy | PRISM Parity",
+    description:
+      "How PRISM Parity handles public storefront snapshots, local preferences, cookies, contact redaction, and third-party outbound links.",
+  },
+  "/terms/": {
+    title: "Terms of Service & Disclaimer | PRISM Parity",
+    description:
+      "Terms of use, read-only indexing disclaimer, merchant listing and sponsorship rules, and takedown procedures for PRISM Parity.",
+  },
+  "/contact/": {
+    title: "Contact & Sponsorship | PRISM Parity",
+    description:
+      "Contact PRISM Parity for merchant sponsorship, shop submission or removal requests, data corrections, and security advisories.",
+  },
 };
 
 function normalizeLocaleValue(raw: string | null | undefined): Locale | null {

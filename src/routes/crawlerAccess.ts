@@ -2,12 +2,12 @@ import { isLocalizedHtmlPath } from '../i18n/locale';
 import { canCacheQuery } from '../cache/queryCache';
 import { responseStore } from '../cache/responseStore';
 
-const INDEXING_AGENTS = new Set([
-  'googlebot', 'google-extended', 'bingbot', 'baiduspider', 'bytespider', 'yisouspider', 'applebot',
-  'oai-searchbot', 'chatgpt-user', 'gptbot', 'claudebot', 'claude-searchbot', 'perplexitybot',
-]);
 const SCRIPT_AGENT = /^(?:curl|wget|python-requests|python-urllib|go-http-client|scrapy|httpx|aiohttp)(?:[\s/]|$)/i;
-const CRAWLER_PRODUCT = /(?:bot|spider|crawl(?:er)?|scraper|slurp)$/i;
+const SEARCH_INDEX_AGENTS = new Set([
+  'googlebot', 'googlebot-image', 'googlebot-video', 'googlebot-news', 'google-inspectiontool',
+  'bingbot', 'baiduspider', 'baiduspider-render', 'baiduspider-image', 'baiduspider-video',
+  'yisouspider', 'applebot', 'duckduckbot', 'slurp', 'yandexbot',
+]);
 
 export function normalizeCrawlerIp(value: string): string {
   const ip = value.trim();
@@ -23,27 +23,29 @@ export function normalizeCrawlerIp(value: string): string {
 }
 
 export function isCrawlerAgent(userAgent: string): boolean {
-  return SCRIPT_AGENT.test(userAgent) || /bot|spider|crawl|slurp|headless|lighthouse|chatgpt-user|google-extended/i.test(userAgent);
+  return SCRIPT_AGENT.test(userAgent) ||
+    /bot|spider|crawl|scraper|slurp|headless|lighthouse|chatgpt-user|google-extended|google-inspectiontool|googleother|meta-externalagent|perplexity-user/i.test(userAgent);
 }
 
-/** 只按明确的脚本签名或爬虫产品标识自动拦截；索引豁免只是 UA 规则，不代表身份已验证。 */
-function shouldAutoBlockCrawler(agent: string, path: string): boolean {
-  if (path === '/robots.txt') return false;
-  if (SCRIPT_AGENT.test(agent)) return true;
-  for (const [, product] of agent.matchAll(/(?:^|[;(\s])([a-z][a-z\d_.-]*)(?=\/\d|[;)\s]|$)/gi)) {
-    if (INDEXING_AGENTS.has(product.toLowerCase())) {
-      if (path.startsWith('/api/')) return true;
-    } else if (CRAWLER_PRODUCT.test(product)) {
-      return true;
-    }
+/** Search indexing requires an exact product token and no conflicting crawler or automation token. */
+function isSearchIndexAgent(userAgent: string): boolean {
+  let searchAgent = false;
+  for (const [, product] of userAgent.matchAll(/(?:^|[;(\s])([a-z][a-z\d_.-]*)(?=\/|[;)\s]|$)/gi)) {
+    if (SEARCH_INDEX_AGENTS.has(product.toLowerCase())) searchAgent = true;
+    else if (isCrawlerAgent(product)) return false;
   }
-  return false;
+  return searchAgent;
 }
 
-function isPublicContent(path: string): boolean {
-  return isLocalizedHtmlPath(path) || path === '/go/open-store' || path === '/robots.txt' ||
-    path === '/catalog' || path.startsWith('/catalog/') || /^\/sitemap(?:-shops|-products)?\.xml$/.test(path) ||
-    /^\/llms(?:-full)?\.txt$/.test(path) || /^\/api\/(?:products|shops(?:\/.*)?|sponsors(?:\/.*)?|visit|locale|public-settings|shop-favorite)$/.test(path);
+function isIndexablePath(path: string): boolean {
+  return isLocalizedHtmlPath(path) || path === '/catalog' || path.startsWith('/catalog/') ||
+    /^\/sitemap(?:-shops|-products)?\.xml$/.test(path);
+}
+
+function isOtherPublicContent(path: string): boolean {
+  return path === '/go/open-store' || path === '/robots.txt' ||
+    /^\/llms(?:-full)?\.txt$/.test(path) ||
+    /^\/api\/(?:products|shops(?:\/.*)?|sponsors(?:\/.*)?|visit|locale|public-settings|shop-favorite|ai)$/.test(path);
 }
 
 /** Keep the first blocked request per IP in each node's one-minute window. */
@@ -70,12 +72,14 @@ export async function checkCrawlerAccess(
   ctx: ExecutionContext,
   verifySyncRead?: () => Promise<boolean>,
 ): Promise<Response | null> {
-  if (!isPublicContent(path)) return null;
+  const indexable = isIndexablePath(path);
+  if (!indexable && !isOtherPublicContent(path)) return null;
   const ip = normalizeCrawlerIp(request.headers.get('CF-Connecting-IP') || '');
   const userAgent = (request.headers.get('User-Agent') || '').trim();
   const agent = userAgent.slice(0, 300);
+  const isCrawler = isCrawlerAgent(userAgent);
   const isRead = request.method === 'GET' || request.method === 'HEAD';
-  let blocked = isRead && shouldAutoBlockCrawler(userAgent, path);
+  let blocked = isCrawler && path !== '/robots.txt' && !(isRead && indexable && isSearchIndexAgent(userAgent));
   if (!blocked && ip) {
     try {
       blocked = !!await db.prepare('SELECT 1 FROM crawler_blocked_ips WHERE ip = ?').bind(ip).first();
@@ -88,7 +92,7 @@ export async function checkCrawlerAccess(
 
   if (blocked && verifySyncRead && await verifySyncRead()) return null;
 
-  if (blocked || (isRead && isCrawlerAgent(userAgent))) {
+  if (blocked || isCrawler) {
     const now = Date.now();
     const day = new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
     const logAccess = async () => {
