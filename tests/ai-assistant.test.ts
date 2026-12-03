@@ -1,26 +1,24 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { SELF, env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { applyD1Migrations, SELF, env, type D1Migration } from "cloudflare:test";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { runAgentWithOutcome } from "../src/ai/agent";
 import { classifyIntent } from "../src/ai/intent";
 import { matchKnowledge, QUICK_QUESTIONS } from "../src/ai/knowledge";
 
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      TEST_MIGRATIONS: D1Migration[];
+    }
+  }
+}
+
 beforeAll(async () => {
-  await env.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS ai_cache (
-      cache_key TEXT PRIMARY KEY,
-      intent TEXT NOT NULL,
-      response_json TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL
-    )`,
-  ).run();
-  await env.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS ai_rate_limit (
-      bucket TEXT PRIMARY KEY,
-      hits INTEGER NOT NULL DEFAULT 0,
-      expires_at TEXT NOT NULL
-    )`,
-  ).run();
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("意图规则分类", () => {
@@ -51,6 +49,29 @@ describe("意图规则分类", () => {
     expect(classifyIntent("开店要多少钱").intent).toBe("guide");
   });
 
+  it("识别新增分类、商品类型与边界", () => {
+    const kimi = classifyIntent("便宜的 Kimi 月付");
+    expect(kimi.intent).toBe("compare");
+    expect(kimi.filters.group).toBe("Kimi");
+    expect(kimi.filters.duration).toBe("month");
+
+    const bundle = classifyIntent("xAI组合会员 多少钱");
+    expect(bundle.intent).toBe("compare");
+    expect(bundle.filters.group).toBe("组合会员");
+
+    const ready = classifyIntent("ChatGPT 成品号");
+    expect(ready.filters.group).toBe("ChatGPT");
+    expect(ready.filters.type).toBe("ready");
+
+    const pro50 = classifyIntent("ChatGPT pro50 套餐");
+    expect(pro50.filters.plan).toBe("all");
+
+    const fallbackQ = classifyIntent("便宜的 Notion");
+    expect(fallbackQ.intent).toBe("compare");
+    expect(fallbackQ.filters.group).toBe("all");
+    expect(fallbackQ.filters.q).toBe("notion");
+  });
+
   it("无明确意图时归为 chat", () => {
     expect(classifyIntent("你好").intent).toBe("chat");
   });
@@ -61,6 +82,12 @@ describe("知识库召回", () => {
     const snippets = matchKnowledge("对接码怎么用");
     expect(snippets.length).toBeGreaterThan(0);
     expect(snippets[0].id).toBe("integration-code");
+  });
+
+  it("支持英文关键词与新增站点说明", () => {
+    expect(matchKnowledge("How to open a store")[0]?.id).toBe("open-store");
+    expect(matchKnowledge("为什么触发人机验证")[0]?.id).toBe("verification");
+    expect(matchKnowledge("怎么联系反馈")[0]?.id).toBe("contact");
   });
 
   it("无命中时返回空数组", () => {
@@ -95,6 +122,7 @@ describe("POST /api/ai", () => {
     expect(payload.filters.duration).toBe("month");
     expect(payload.apiUrl).toContain("group=Claude");
     expect(payload.apiUrl).toContain("duration=month");
+    expect(payload.apiUrl).toContain("hideRecentOutOfStock=1");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
 
@@ -136,5 +164,57 @@ describe("POST /api/ai", () => {
       headers: { "User-Agent": "Mozilla/5.0" },
     });
     expect(response.status).toBe(405);
+  });
+
+  it("配置模型后隔离旧规则缓存，支持店铺入口返回与轮次上限总结", async () => {
+    const question = `模型切换缓存隔离-${Date.now()}`;
+    const firstRule = await (await ask(question)).json() as { meta: { source: string; cached: boolean } };
+    expect(firstRule.meta.source).toBe("rule");
+
+    await env.DB.prepare(
+      "UPDATE admin_settings SET ai_api_base = ?, ai_api_key = ?, ai_model = ? WHERE id = 1",
+    ).bind("https://mock-llm.example/v1", "sk-test", "mock-chat").run();
+
+    try {
+      let step = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.startsWith("https://mock-llm.example/")) {
+          throw new Error(`Unexpected external fetch: ${url}`);
+        }
+        step += 1;
+        if (step <= 3) {
+          return Response.json({
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  type: "function",
+                  function: { name: "search_shops", arguments: JSON.stringify({ has_integration_code: true }) },
+                }],
+              },
+            }],
+          });
+        }
+        return Response.json({
+          choices: [{ message: { content: "已为你找到支持对接码的收录店铺，可点击下方查看列表。" } }],
+        });
+      });
+
+      const outcome = await runAgentWithOutcome(env, "哪家店有对接码");
+      expect(outcome.result).not.toBeNull();
+      expect(outcome.result?.apiUrl).toContain("/api/shops?");
+      expect(outcome.result?.apiUrl).toContain("hasIntegrationCode=1");
+      expect(outcome.result?.message).toContain("支持对接码");
+      expect(step).toBe(4);
+
+      const second = await (await ask(question)).json() as { meta: { source: string; cached: boolean } };
+      expect(second.meta.source).toBe("model");
+      expect(second.meta.cached).toBe(false);
+    } finally {
+      await env.DB.prepare(
+        "UPDATE admin_settings SET ai_api_base = NULL, ai_api_key = NULL, ai_model = NULL WHERE id = 1",
+      ).run();
+    }
   });
 });

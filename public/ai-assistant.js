@@ -131,10 +131,14 @@
   function toPageUrl(apiUrl) {
     try {
       const url = new URL(apiUrl, location.origin);
+      if (url.pathname === "/api/shops") {
+        url.searchParams.set("mode", "shop");
+      }
       url.pathname = "/";
       url.searchParams.delete("page");
       url.searchParams.delete("pageSize");
-      return `${url.pathname}?${url.searchParams.toString()}`;
+      const query = url.searchParams.toString();
+      return query ? `${url.pathname}?${query}` : url.pathname;
     } catch {
       return "/";
     }
@@ -143,12 +147,17 @@
   function addActionLink(bubble, apiUrl, total) {
     const url = safeInternalUrl(apiUrl);
     if (!url) return;
+    const isShopList = url.startsWith("/api/shops");
     const link = document.createElement("a");
     link.className = "ai-action";
     link.href = toPageUrl(url);
-    link.textContent = total
-      ? t(`查看全部 ${total} 个结果 →`, `View all ${total} results →`)
-      : t("查看全部结果 →", "View all results →");
+    if (isShopList) {
+      link.textContent = t("查看匹配店铺 →", "View matching shops →");
+    } else {
+      link.textContent = total
+        ? t(`查看全部 ${total} 个结果 →`, `View all ${total} results →`)
+        : t("查看全部结果 →", "View all results →");
+    }
     bubble.appendChild(link);
   }
 
@@ -231,25 +240,30 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "ai-chip";
-      button.textContent = t(item.zh, item.en);
-      button.addEventListener("click", () => sendQuestion(item.zh));
+      const label = t(item.zh, item.en);
+      button.textContent = label;
+      button.addEventListener("click", () => sendQuestion(label));
       suggestions.appendChild(button);
     });
   }
 
-  function renderItemCards(bubble, items, apiUrl) {
+  function renderItemCards(bubble, items, apiUrl, total) {
     const wrap = document.createElement("div");
     wrap.className = "ai-products";
-    items.slice(0, 4).forEach((item) => wrap.appendChild(buildProductCard(item)));
+    const shown = items.slice(0, 4);
+    shown.forEach((item) => wrap.appendChild(buildProductCard(item)));
     bubble.appendChild(wrap);
-    if (apiUrl) addActionLink(bubble, apiUrl);
+    const count = Number(total);
+    if (apiUrl && (!Number.isFinite(count) || count > shown.length)) {
+      addActionLink(bubble, apiUrl, Number.isFinite(count) ? count : undefined);
+    }
     scrollToBottom();
   }
 
   function renderPayload(payload) {
     const bubble = addBubble("bot", String(payload.message || ""));
     if (Array.isArray(payload.items) && payload.items.length > 0) {
-      renderItemCards(bubble, payload.items, payload.apiUrl);
+      renderItemCards(bubble, payload.items, payload.apiUrl, payload.total);
     } else if ((payload.type === "compare" || payload.type === "mixed") && safeInternalUrl(payload.apiUrl)) {
       void renderProducts(bubble, payload.apiUrl);
     } else if (payload.apiUrl) {
@@ -270,11 +284,14 @@
     addBubble("user", question);
     const loading = addBubble("bot", t("正在查询，可能需要十几秒…", "Searching, this may take a few seconds…"));
     loading.classList.add("ai-loading");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 65000);
     try {
       const response = await fetch("/api/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question }),
+        signal: controller.signal,
       });
       const payload = await response.json().catch(() => null);
       loading.remove();
@@ -285,8 +302,9 @@
       renderPayload(payload);
     } catch {
       loading.remove();
-      addRetry(addBubble("bot", t("网络异常，请稍后再试。", "Network error. Please try again.")));
+      addRetry(addBubble("bot", t("网络异常或响应超时，请稍后再试。", "Network error or timeout. Please try again.")));
     } finally {
+      clearTimeout(timer);
       busy = false;
     }
   }

@@ -46,6 +46,8 @@ const BRAND_ALIAS_LIST: ReadonlyArray<readonly [string, ProductGroup]> = [
   ["kiro", "Kiro"],
   ["antigravity", "Antigravity"],
   ["deepseek", "DeepSeek"], ["深度求索", "DeepSeek"],
+  ["kimi", "Kimi"], ["月之暗面", "Kimi"], ["moonshot", "Kimi"],
+  ["muse", "Muse"],
   ["智谱", "智谱"], ["glm", "智谱"], ["chatglm", "智谱"],
   ["augment", "Augment"],
   ["perplexity", "Perplexity"],
@@ -54,11 +56,12 @@ const BRAND_ALIAS_LIST: ReadonlyArray<readonly [string, ProductGroup]> = [
   ["sora", "AI视频"], ["runway", "AI视频"], ["pika", "AI视频"], ["视频生成", "AI视频"],
   ["midjourney", "AI绘图"], ["绘图", "AI绘图"], ["画图", "AI绘图"], ["stable diffusion", "AI绘图"],
   ["suno", "AI音乐"], ["音乐生成", "AI音乐"],
+  ["ai创作", "AI创作"], ["ai 创作", "AI创作"],
   ["api中转", "中转"], ["中转", "中转"],
   ["虚拟卡", "虚拟卡"],
   ["代理ip", "代理IP"], ["ip代理", "代理IP"], ["机场", "代理IP"], ["代理", "代理IP"],
   ["邮箱账号", "邮箱账号"], ["gmail", "邮箱账号"], ["outlook", "邮箱账号"],
-  ["成品号", "平台账号"], ["平台账号", "平台账号"],
+  ["平台账号", "平台账号"],
   ["短信接码", "接码服务"], ["接码平台", "接码服务"], ["接码服务", "接码服务"],
   ["云手机", "云手机"],
   ["软件工具", "软件工具"],
@@ -70,8 +73,20 @@ const BRAND_ALIAS_LIST: ReadonlyArray<readonly [string, ProductGroup]> = [
   ["telegram会员", "社交会员"], ["tg会员", "社交会员"], ["社交会员", "社交会员"],
   ["网盘", "网盘服务"], ["百度网盘", "网盘服务"],
   ["生活优惠", "生活优惠"], ["优惠券", "生活优惠"],
+  ["xai组合会员", "组合会员"], ["xai 组合会员", "组合会员"], ["组合会员", "组合会员"], ["xai组合", "组合会员"], ["grok组合", "组合会员"],
 ];
 const BRAND_ALIASES: ReadonlyArray<readonly [string, ProductGroup]> = [...BRAND_ALIAS_LIST]
+  .sort((a, b) => b[0].length - a[0].length);
+
+/** 商品类型别名 → PRODUCT_TYPE_OPTIONS */
+const TYPE_ALIAS_LIST: ReadonlyArray<readonly [string, string]> = [
+  ["成品账号", "ready"], ["成品号", "ready"], ["独享账号", "ready"], ["独享号", "ready"], ["现号", "ready"],
+  ["代充", "recharge"], ["充值", "recharge"], ["兑换码", "recharge"], ["卡密", "recharge"], ["cdk", "recharge"],
+  ["api中转", "api"], ["中转api", "api"], ["中转站", "api"], ["api", "api"],
+  ["短信接码", "sms-service"], ["接码服务", "sms-service"], ["接码", "sms-service"],
+  ["工具教程", "tutorial"], ["教程", "tutorial"],
+];
+const TYPE_ALIASES: ReadonlyArray<readonly [string, string]> = [...TYPE_ALIAS_LIST]
   .sort((a, b) => b[0].length - a[0].length);
 
 /** 套餐别名 → PRODUCT_PLAN_OPTIONS */
@@ -111,16 +126,20 @@ const COMPARE_KEYWORDS = [
 ] as const;
 
 const PRICE_LOW_PATTERN = /便宜|最低价|最便宜|低价|性价比|省钱/;
-const PRICE_BAND_UNDER_10 = /(10|十)\s*(元|块)?\s*(以内|以下|内)/;
-const PRICE_BAND_500_PLUS = /(500|五百)\s*(元|块)?\s*(以上|起)/;
+const PRICE_BAND_UNDER = /(\d+|十)\s*(?:元|块)?\s*(?:以内|以下|内)/;
+const PRICE_BAND_ABOVE = /(\d+|五百)\s*(?:元|块)?\s*(?:以上|起)/;
 const PRICE_RANGE_PATTERN = /(\d+)\s*(?:-|~|到|至)\s*(\d+)\s*(?:元|块)?/;
 
 function normalizeText(raw: string): string {
   return raw.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function hasEnglishWord(text: string, word: string): boolean {
-  return new RegExp(`(^|[^a-z])${word}([^a-z]|$)`).test(text);
+  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(word)}([^a-z0-9]|$)`).test(text);
 }
 
 function matchAlias<T>(text: string, aliases: ReadonlyArray<readonly [string, T]>): T | null {
@@ -132,32 +151,58 @@ function matchAlias<T>(text: string, aliases: ReadonlyArray<readonly [string, T]
   return null;
 }
 
-function detectPriceBand(text: string): string {
-  if (PRICE_BAND_UNDER_10.test(text)) return "under-10";
-  if (PRICE_BAND_500_PLUS.test(text)) return "500-plus";
-  const range = PRICE_RANGE_PATTERN.exec(text);
-  if (!range) return "all";
-  const low = Number(range[1]);
-  if (low < 10) return "under-10";
-  if (low < 50) return "10-50";
-  if (low < 150) return "50-150";
-  if (low < 500) return "150-500";
+function bandByValue(amount: number): string {
+  if (amount < 10) return "under-10";
+  if (amount < 50) return "10-50";
+  if (amount < 150) return "50-150";
+  if (amount < 500) return "150-500";
   return "500-plus";
 }
 
+function detectPriceBand(text: string): string {
+  const under = PRICE_BAND_UNDER.exec(text);
+  if (under) {
+    const cap = under[1] === "十" ? 10 : Number(under[1]);
+    if (Number.isFinite(cap) && cap <= 10) return "under-10";
+  }
+  const above = PRICE_BAND_ABOVE.exec(text);
+  if (above) {
+    const floor = above[1] === "五百" ? 500 : Number(above[1]);
+    if (Number.isFinite(floor) && floor >= 500) return "500-plus";
+  }
+  const range = PRICE_RANGE_PATTERN.exec(text);
+  if (!range) return "all";
+  const low = Number(range[1]);
+  const high = Number(range[2]);
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return "all";
+  if (high <= 10) return "under-10";
+  return bandByValue((low + high) / 2);
+}
+
+function extractFallbackQuery(text: string): string {
+  let cleaned = text;
+  for (const keyword of [...COMPARE_KEYWORDS, "请问", "帮我", "推荐", "一下", "哪个", "哪里", "哪里买", "有卖", "的", "吗"]) {
+    cleaned = cleaned.split(keyword).join(" ");
+  }
+  cleaned = cleaned.replace(/[？?！!。，,、]+/g, " ").replace(/\s+/g, " ").trim();
+  return cleaned.length >= 2 && cleaned.length <= 40 ? cleaned : "";
+}
+
 /**
- * 规则前置的意图分类：能靠关键词确定的绝不调用模型，节省 Workers AI 免费额度。
+ * 规则前置的意图分类：在未配置模型或降级时识别结构化筛选与指南意图。
  */
 export function classifyIntent(question: string): IntentClassification {
   const text = normalizeText(question);
   const signals: string[] = [];
 
   const group = matchAlias(text, BRAND_ALIASES);
+  const type = matchAlias(text, TYPE_ALIASES);
   const plan = matchAlias(text, PLAN_ALIASES);
   const duration = matchAlias(text, DURATION_ALIASES);
   const price = detectPriceBand(text);
 
   if (group) signals.push(`brand:${group}`);
+  if (type) signals.push(`type:${type}`);
   if (plan) signals.push(`plan:${plan}`);
   if (duration) signals.push(`duration:${duration}`);
   if (price !== "all") signals.push(`price:${price}`);
@@ -165,7 +210,7 @@ export function classifyIntent(question: string): IntentClassification {
   const guideHits = GUIDE_KEYWORDS.filter((keyword) => text.includes(keyword));
   const compareHits = COMPARE_KEYWORDS.filter((keyword) => text.includes(keyword));
   const hasPriceWord = PRICE_LOW_PATTERN.test(text) || compareHits.length > 0;
-  const hasCompareSignal = Boolean(group) || Boolean(plan) || Boolean(duration) || price !== "all" || hasPriceWord;
+  const hasCompareSignal = Boolean(group) || Boolean(type) || Boolean(plan) || Boolean(duration) || price !== "all" || hasPriceWord;
 
   signals.push(...guideHits.map((keyword) => `guide:${keyword}`));
 
@@ -181,14 +226,16 @@ export function classifyIntent(question: string): IntentClassification {
     intent = "chat";
   }
 
+  const shouldExtractQ = !group && !type && !plan && !duration && price === "all" && intent === "compare";
   const filters: IntentFilters = {
     ...EMPTY_FILTERS,
     group: group ?? "all",
+    type: type ?? "all",
     plan: plan ?? "all",
     duration: duration ?? "all",
     price,
     sort: PRICE_LOW_PATTERN.test(text) ? "price-asc" : "",
-    q: "",
+    q: shouldExtractQ ? extractFallbackQuery(text) : "",
   };
 
   return { intent, filters, signals };

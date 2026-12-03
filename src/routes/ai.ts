@@ -1,13 +1,15 @@
-import { runAgent, type AgentProductPreview } from "../ai/agent";
+import { runAgentWithOutcome, type AgentProductPreview } from "../ai/agent";
 import { classifyIntent, describeFilters, EMPTY_FILTERS, type AiIntent, type IntentFilters } from "../ai/intent";
 import { matchKnowledge, QUICK_QUESTIONS, type KnowledgeSnippet } from "../ai/knowledge";
-import { callChatModel, readLlmConfig, type LlmMessage } from "../ai/llm";
+import { callChatModel, getLlmConfigFingerprint, readLlmConfig, type LlmConfig, type LlmMessage } from "../ai/llm";
 import { normalizeProductQuery, type AppliedProductFilters } from "./search";
 
 /** 单 IP 每日体验次数上限 */
 const DAILY_LIMIT = 30;
-/** 相同问题的缓存有效期 */
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+/** 静态知识或规则结果的缓存有效期（24 小时） */
+const STATIC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+/** 模型实时报价/店铺查询结果的缓存有效期（5 分钟），避免价格或库存长期失真 */
+const MODEL_DYNAMIC_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_QUESTION_LENGTH = 200;
 
 export interface AiAssistantPayload {
@@ -17,6 +19,7 @@ export interface AiAssistantPayload {
   filters?: AppliedProductFilters;
   apiUrl?: string;
   items?: AgentProductPreview[];
+  total?: number;
   sources?: Array<{ title: string; url: string }>;
   suggestions?: string[];
   meta: { source: "rule" | "model"; cached: boolean };
@@ -78,7 +81,7 @@ async function readCache(env: Env, key: string): Promise<AiAssistantPayload | nu
   }
 }
 
-async function writeCache(env: Env, key: string, payload: AiAssistantPayload): Promise<void> {
+async function writeCache(env: Env, key: string, payload: AiAssistantPayload, ttlMs: number): Promise<void> {
   try {
     const now = new Date();
     await env.DB.prepare(
@@ -94,7 +97,7 @@ async function writeCache(env: Env, key: string, payload: AiAssistantPayload): P
       payload.intent,
       JSON.stringify(payload),
       now.toISOString(),
-      new Date(now.getTime() + CACHE_TTL_MS).toISOString(),
+      new Date(now.getTime() + ttlMs).toISOString(),
     ).run();
   } catch {
     // 缓存失败不影响正常返回
@@ -147,91 +150,148 @@ function guideMessage(snippets: KnowledgeSnippet[]): string {
 function buildModelMessages(question: string, snippets: KnowledgeSnippet[]): LlmMessage[] {
   const context = snippets.length > 0
     ? snippets.map((snippet) => `- ${snippet.title}（${snippet.url}）：${snippet.answer}`).join("\n")
-    : "- 暂无命中资料，请只回答站点使用相关问题，不编造价格、库存或店铺信息。";
+    : "- 暂无命中资料，请只回答站点使用相关问题，不编造价格、库存、店铺名或对接码。";
   return [
     {
       role: "system",
-      content: "你是棱镜比价（PRISM）的导购助手。只依据给定资料回答，不编造价格、库存、店铺名。回答用中文，简洁，150 字以内；涉及价格时提醒以店铺页面为准。",
+      content: "你是棱镜比价（PRISM）的导购助手。只依据给定资料回答，严禁编造价格、库存、店铺名或对接码。使用与用户相同的语言（默认简体中文），简洁，260 字以内；涉及价格时提醒以店铺页面为准。",
     },
     { role: "user", content: `资料：\n${context}\n\n用户问题：${question}` },
   ];
 }
 
-async function buildPayload(env: Env, question: string, classification: ReturnType<typeof classifyIntent>): Promise<AiAssistantPayload> {
-  // 已配置模型时优先交给 Agent：由模型自行决定查商品、店铺还是指南。
-  const agent = await runAgent(env, question);
-  if (agent) {
-    const hasItems = Boolean(agent.items?.length);
-    return {
-      type: hasItems ? "compare" : "answer",
-      intent: hasItems ? "mixed" : "guide",
-      message: agent.message,
-      items: agent.items,
-      apiUrl: agent.apiUrl,
-      sources: agent.sources,
-      meta: { source: "model", cached: false },
-    };
+interface BuiltPayload {
+  payload: AiAssistantPayload;
+  cacheTtlMs: number | null;
+}
+
+function resolveAgentIntent(classificationIntent: AiIntent, hasItems: boolean, hasSources: boolean): AiIntent {
+  if (hasItems) {
+    return classificationIntent === "guide" || classificationIntent === "mixed" ? "mixed" : "compare";
+  }
+  if (classificationIntent === "chat" && !hasSources) return "chat";
+  return "guide";
+}
+
+async function buildPayload(
+  env: Env,
+  question: string,
+  classification: ReturnType<typeof classifyIntent>,
+  config: LlmConfig | null,
+): Promise<BuiltPayload> {
+  let plainModelFallbackAllowed = false;
+
+  if (config) {
+    const agentOutcome = await runAgentWithOutcome(env, question, config);
+    if (agentOutcome.result) {
+      const agent = agentOutcome.result;
+      const hasItems = Boolean(agent.items?.length);
+      const hasDynamicResults = hasItems || Boolean(agent.apiUrl);
+      return {
+        payload: {
+          type: hasItems ? "compare" : "answer",
+          intent: resolveAgentIntent(classification.intent, hasItems, Boolean(agent.sources?.length)),
+          message: agent.message,
+          items: agent.items,
+          total: agent.total,
+          apiUrl: agent.apiUrl,
+          sources: agent.sources,
+          meta: { source: "model", cached: false },
+        },
+        cacheTtlMs: hasDynamicResults ? MODEL_DYNAMIC_CACHE_TTL_MS : STATIC_CACHE_TTL_MS,
+      };
+    }
+    plainModelFallbackAllowed = agentOutcome.fallbackReason === "unsupported_tools";
   }
 
   const { intent } = classification;
   const filters = normalizeFilters(classification.filters);
-  const hideOutOfStock = /有货|库存|缺货/.test(question);
+  const hideOutOfStock = !/包含缺货|含缺货|全部报价|缺货也看/.test(question);
   const apiUrl = buildProductsApiUrl(filters, hideOutOfStock);
   const comparePayload = {
     filters,
     apiUrl,
     message: `已按「${describeFilters(filters)}」筛选，点击查看当前报价。实际价格与库存以店铺页面为准。`,
   };
+  const ruleTtl = config ? null : STATIC_CACHE_TTL_MS;
 
   if (intent === "compare") {
-    return { type: "compare", intent, ...comparePayload, meta: { source: "rule", cached: false } };
+    return {
+      payload: { type: "compare", intent, ...comparePayload, meta: { source: "rule", cached: false } },
+      cacheTtlMs: ruleTtl,
+    };
   }
 
   const snippets = matchKnowledge(question);
 
   if (intent === "mixed") {
     return {
-      type: "mixed",
-      intent,
-      ...comparePayload,
-      message: `${comparePayload.message}\n\n${snippets.length > 0 ? guideMessage(snippets) : ""}`.trim(),
-      sources: sourcesOf(snippets),
-      meta: { source: "rule", cached: false },
+      payload: {
+        type: "mixed",
+        intent,
+        ...comparePayload,
+        message: `${comparePayload.message}\n\n${snippets.length > 0 ? guideMessage(snippets) : ""}`.trim(),
+        sources: sourcesOf(snippets),
+        meta: { source: "rule", cached: false },
+      },
+      cacheTtlMs: ruleTtl,
     };
   }
 
   if (intent === "guide") {
     if (snippets.length > 0) {
       return {
-        type: "answer",
-        intent,
-        message: guideMessage(snippets),
-        sources: sourcesOf(snippets),
-        meta: { source: "rule", cached: false },
+        payload: {
+          type: "answer",
+          intent,
+          message: guideMessage(snippets),
+          sources: sourcesOf(snippets),
+          meta: { source: "rule", cached: false },
+        },
+        cacheTtlMs: ruleTtl,
       };
     }
-    if (await readLlmConfig(env, env.DB)) {
-      const answer = await callChatModel(env, buildModelMessages(question, snippets));
+    if (config && plainModelFallbackAllowed) {
+      const answer = await callChatModel(env, buildModelMessages(question, snippets), 1200, 20000, config);
       if (answer) {
-        return { type: "answer", intent, message: answer, sources: [], meta: { source: "model", cached: false } };
+        return {
+          payload: { type: "answer", intent, message: answer, sources: [], meta: { source: "model", cached: false } },
+          cacheTtlMs: STATIC_CACHE_TTL_MS,
+        };
       }
     }
     return {
-      type: "hint",
-      intent,
-      message: "这个问题我暂时没有找到明确说明。可以换个说法，或直接查看使用指南。",
-      suggestions: [...QUICK_QUESTIONS],
-      meta: { source: "rule", cached: false },
+      payload: {
+        type: "hint",
+        intent,
+        message: "这个问题我暂时没有找到明确说明。可以换个说法，或直接查看使用指南。",
+        suggestions: [...QUICK_QUESTIONS],
+        meta: { source: "rule", cached: false },
+      },
+      cacheTtlMs: ruleTtl,
     };
+  }
+
+  if (config && plainModelFallbackAllowed) {
+    const answer = await callChatModel(env, buildModelMessages(question, snippets), 1200, 20000, config);
+    if (answer) {
+      return {
+        payload: { type: "answer", intent: "chat", message: answer, sources: [], meta: { source: "model", cached: false } },
+        cacheTtlMs: STATIC_CACHE_TTL_MS,
+      };
+    }
   }
 
   // chat：没有明确意图，给更具体的问法示例
   return {
-    type: "hint",
-    intent: "chat",
-    message: "这个问题我暂时没有把握。你可以试试问「便宜的 Claude 月付」「哪家店有 Claude 对接码」「开店怎么对接货源」。",
-    suggestions: [...QUICK_QUESTIONS],
-    meta: { source: "rule", cached: false },
+    payload: {
+      type: "hint",
+      intent: "chat",
+      message: "这个问题我暂时没有把握。你可以试试问「便宜的 Claude 月付」「哪家店有 Claude 对接码」「开店怎么对接货源」。",
+      suggestions: [...QUICK_QUESTIONS],
+      meta: { source: "rule", cached: false },
+    },
+    cacheTtlMs: ruleTtl,
   };
 }
 
@@ -256,20 +316,24 @@ export async function handleAiRequest(request: Request, env: Env): Promise<Respo
     return jsonResponse({ error: `问题请控制在 ${MAX_QUESTION_LENGTH} 个字符以内` }, 400);
   }
 
-  const limit = await checkRateLimit(env, clientIp(request));
-  if (!limit.allowed) {
-    return jsonResponse({ error: "今日体验次数已用完，可稍后再试" }, 429);
-  }
-
-  const cacheKey = await sha256Hex(question.normalize("NFKC").toLowerCase().replace(/\s+/g, " "));
+  const config = await readLlmConfig(env, env.DB);
+  const normalizedQuestion = question.normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
+  const cacheKey = await sha256Hex(`${getLlmConfigFingerprint(config)}\0${normalizedQuestion}`);
   const cached = await readCache(env, cacheKey);
   if (cached) {
     return jsonResponse({ ...cached, meta: { ...cached.meta, cached: true } });
   }
 
+  const limit = await checkRateLimit(env, clientIp(request));
+  if (!limit.allowed) {
+    return jsonResponse({ error: "今日体验次数已用完，可稍后再试" }, 429);
+  }
+
   const classification = classifyIntent(question);
-  const payload = await buildPayload(env, question, classification);
-  await writeCache(env, cacheKey, payload);
+  const { payload, cacheTtlMs } = await buildPayload(env, question, classification, config);
+  if (cacheTtlMs !== null) {
+    await writeCache(env, cacheKey, payload, cacheTtlMs);
+  }
   return jsonResponse(payload);
 }
 

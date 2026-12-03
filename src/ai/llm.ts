@@ -32,11 +32,22 @@ export interface LlmToolResult {
   toolCalls: LlmToolCall[];
 }
 
+export type LlmFailureReason = "no_config" | "unsupported_tools" | "http_error" | "network_error";
+
+export type LlmToolOutcome =
+  | { ok: true; result: LlmToolResult }
+  | { ok: false; reason: LlmFailureReason };
+
 type LlmEnv = Env & {
   AI_API_BASE?: string;
   AI_API_KEY?: string;
   AI_MODEL?: string;
 };
+
+/** 生成用于区分模型配置的缓存指纹（不含 API Key 明文）。 */
+export function getLlmConfigFingerprint(config: LlmConfig | null): string {
+  return config ? `${config.model}@${config.baseUrl}` : "rule";
+}
 
 /**
  * 读取模型配置：后台 admin_settings 优先，未配置时回退环境变量。
@@ -79,10 +90,11 @@ function chatCompletionsUrl(baseUrl: string): string {
 interface ChatRequestBody {
   model: string;
   messages: LlmMessage[];
-  max_tokens: number;
+  max_tokens?: number;
+  max_completion_tokens?: number;
   temperature: number;
   tools?: LlmToolDefinition[];
-  tool_choice?: "auto";
+  tool_choice?: "auto" | "none";
 }
 
 interface ChatResponseBody {
@@ -98,82 +110,126 @@ interface ChatResponseBody {
   }>;
 }
 
+type PostChatOutcome =
+  | { ok: true; payload: ChatResponseBody }
+  | { ok: false; reason: Exclude<LlmFailureReason, "no_config"> };
+
+function looksLikeUnsupportedTools(status: number, detail: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  return /tool|function|tool_choice|not supported|unsupported/i.test(detail)
+    && !/max_completion_tokens/i.test(detail);
+}
+
+function sendChatFetch(config: LlmConfig, body: ChatRequestBody, signal: AbortSignal): Promise<Response> {
+  return fetch(chatCompletionsUrl(config.baseUrl), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
 async function postChat(
   config: LlmConfig,
   body: ChatRequestBody,
   timeoutMs: number,
-): Promise<ChatResponseBody | null> {
+): Promise<PostChatOutcome> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(chatCompletionsUrl(config.baseUrl), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    return await response.json() as ChatResponseBody;
-  } catch {
-    return null;
+    let response = await sendChatFetch(config, body, controller.signal);
+    if (!response.ok) {
+      let detail = await response.text().catch(() => "");
+      // 兼容要求 max_completion_tokens 的 OpenAI 新版推理模型
+      if (response.status === 400 && body.max_tokens !== undefined && /max_completion_tokens/i.test(detail)) {
+        const { max_tokens, ...rest } = body;
+        response = await sendChatFetch(config, { ...rest, max_completion_tokens: max_tokens }, controller.signal);
+        if (response.ok) {
+          return { ok: true, payload: await response.json() as ChatResponseBody };
+        }
+        detail = await response.text().catch(() => "");
+      }
+      console.warn(JSON.stringify({
+        event: "ai_llm_http_error",
+        status: response.status,
+        model: config.model,
+        detail: detail.slice(0, 300),
+      }));
+      const reason = body.tools && looksLikeUnsupportedTools(response.status, detail)
+        ? "unsupported_tools"
+        : "http_error";
+      return { ok: false, reason };
+    }
+    return { ok: true, payload: await response.json() as ChatResponseBody };
+  } catch (error) {
+    console.warn(JSON.stringify({
+      event: "ai_llm_request_error",
+      model: config.model,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+    return { ok: false, reason: "network_error" };
   } finally {
     clearTimeout(timer);
   }
 }
 
 /**
- * 无工具的纯文本调用（规则分支的兜底回答）。
+ * 无工具的纯文本调用（规则分支兜底或达到工具轮次上限后的汇总回答）。
  */
 export async function callChatModel(
   env: Env,
   messages: LlmMessage[],
-  maxTokens = 600,
+  maxTokens = 1200,
   timeoutMs = 20000,
+  preloadedConfig?: LlmConfig | null,
 ): Promise<string | null> {
-  const config = await readLlmConfig(env, env.DB);
+  const config = preloadedConfig === undefined ? await readLlmConfig(env, env.DB) : preloadedConfig;
   if (!config) return null;
-  const payload = await postChat(config, {
+  const outcome = await postChat(config, {
     model: config.model,
     messages,
     max_tokens: maxTokens,
     temperature: 0.2,
   }, timeoutMs);
-  const content = payload?.choices?.[0]?.message?.content;
+  if (!outcome.ok) return null;
+  const content = outcome.payload.choices?.[0]?.message?.content;
   return typeof content === "string" && content.trim() ? content.trim() : null;
 }
 
 /**
- * 带工具定义的调用：模型可返回 tool_calls，由调用方执行后再回填。
+ * 带工具定义的调用并携带失败原因，便于调用方决定是否降级纯文本或直接回退规则。
  */
-export async function callChatModelWithTools(
+export async function callChatModelWithToolsOutcome(
   env: Env,
   messages: LlmMessage[],
   tools: LlmToolDefinition[],
-  maxTokens = 1000,
+  maxTokens = 2000,
   timeoutMs = 30000,
-): Promise<LlmToolResult | null> {
-  const config = await readLlmConfig(env, env.DB);
-  if (!config) return null;
-  const payload = await postChat(config, {
+  preloadedConfig?: LlmConfig | null,
+  toolChoice: "auto" | "none" = "auto",
+): Promise<LlmToolOutcome> {
+  const config = preloadedConfig === undefined ? await readLlmConfig(env, env.DB) : preloadedConfig;
+  if (!config) return { ok: false, reason: "no_config" };
+  const outcome = await postChat(config, {
     model: config.model,
     messages,
     max_tokens: maxTokens,
     temperature: 0.2,
-    tools,
-    tool_choice: "auto",
+    ...(tools.length > 0 ? { tools, tool_choice: toolChoice } : {}),
   }, timeoutMs);
-  if (!payload) return null;
-  const message = payload.choices?.[0]?.message;
-  if (!message) return null;
+  if (!outcome.ok) return outcome;
+  const message = outcome.payload.choices?.[0]?.message;
+  if (!message) return { ok: false, reason: "http_error" };
 
+  const fallbackPrefix = crypto.randomUUID().slice(0, 8);
   const toolCalls: LlmToolCall[] = Array.isArray(message.tool_calls)
     ? message.tool_calls
       .filter((call) => call?.function?.name)
       .map((call, index) => ({
-        id: String(call.id || `call_${index}`),
+        id: String(call.id || `call_${fallbackPrefix}_${index}`),
         type: "function",
         function: {
           name: String(call.function?.name),
@@ -187,5 +243,20 @@ export async function callChatModelWithTools(
   const content = typeof message.content === "string" && message.content.trim()
     ? message.content.trim()
     : null;
-  return { content, toolCalls };
+  return { ok: true, result: { content, toolCalls } };
+}
+
+/**
+ * 带工具定义的调用：模型可返回 tool_calls，由调用方执行后再回填。
+ */
+export async function callChatModelWithTools(
+  env: Env,
+  messages: LlmMessage[],
+  tools: LlmToolDefinition[],
+  maxTokens = 2000,
+  timeoutMs = 30000,
+  preloadedConfig?: LlmConfig | null,
+): Promise<LlmToolResult | null> {
+  const outcome = await callChatModelWithToolsOutcome(env, messages, tools, maxTokens, timeoutMs, preloadedConfig);
+  return outcome.ok ? outcome.result : null;
 }

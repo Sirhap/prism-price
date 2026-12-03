@@ -91,7 +91,7 @@ async function loadSettings() {
   const af=$('#aiSettingsForm');
   if(af){af.elements.aiApiBase.value=data.aiApiBase || '';af.elements.aiModel.value=data.aiModel || '';af.elements.aiApiKey.value='';af.elements.clearAiApiKey.checked=false;syncAiKeyHint(!!data.aiApiKeyConfigured,!!data.aiReady);}
 }
-function syncAiKeyHint(configured,ready){const hint=$('#aiKeyHint');if(!hint)return;if(ready)hint.textContent='已启用：助手会调用该模型回答开放式问题。';else if(configured)hint.textContent='已保存 API Key，但接口地址或模型为空，模型尚未启用。';else hint.textContent='尚未配置 API Key，助手只使用内置规则回答。';}
+function syncAiKeyHint(configured,ready){const hint=$('#aiKeyHint');if(!hint)return;if(ready)hint.textContent='已启用：助手将优先调用该模型检索商品、店铺并回答问题。';else if(configured)hint.textContent='已保存 API Key，但接口地址或模型为空，模型尚未启用。';else hint.textContent='尚未配置 API Key，助手只使用内置规则回答。';}
 function formatBjTime(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
