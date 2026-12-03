@@ -6,39 +6,53 @@ import type { ShopRecord, SyncRunSummary } from '../src/types';
 
 beforeAll(async()=>{await applyD1Migrations(env.DB,env.TEST_MIGRATIONS);});
 
-it("迁移保留店铺和报价标识，并重写预览里的真实链接", async () => {
-  const oldShop = "http://16688.com.cn/shop/S-domain?ref=a";
-  const oldItem = "https://www.16688.com.cn/goods/G-domain#info";
-  const unrelated = "https://www.16688.com.cn.example/goods/not-market";
+it.each([
+  ["0029_market16688_store_domain.sql", "16688.com.cn", "www.16688.store"],
+  ["0030_restore_market16688_com_cn.sql", "16688.store", "www.16688.com.cn"],
+])("迁移 %s 保留标识并转换预览里的 16688 链接", async (migrationName, source, host) => {
+  const version = migrationName.slice(0, 4);
+  const shopId = `domain-shop-${version}`;
+  const offerId = `domain-offer-${version}`;
+  const groupKey = `domain-group-${version}`;
+  const oldShop = `http://${source}/shop/${shopId}?ref=a`;
+  const oldItem = `https://www.${source}/goods/${offerId}#info`;
+  const newShop = `https://${host}/shop/${shopId}?ref=a`;
+  const newItem = `https://${host}/goods/${offerId}#info`;
+  const unrelated = `https://www.${source}.example/goods/not-market`;
+  const openStoreSuffix = version === "0030" ? "?ref=signup#register" : "/?ref=signup#register";
   const shopSummary = JSON.stringify([{ items: [{ itemUrl: oldItem }, { itemUrl: unrelated }] }]);
   const offersPreview = JSON.stringify([{ shopUrl: oldShop, itemUrl: oldItem, note: oldShop }]);
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO shops
       (id, shop_name, shop_url, canonical_url, product_summary_json, next_sync_at, updated_at)
-      VALUES ('domain-shop', 'domain shop', ?, ?, ?, '2026-11-01', '2026-11-01')`).bind(oldShop, oldShop, shopSummary),
+      VALUES (?, 'domain shop', ?, ?, ?, '2026-11-01', '2026-11-01')`).bind(shopId, oldShop, oldShop, shopSummary),
     env.DB.prepare(`INSERT INTO offers
       (id, shop_id, group_key, raw_name, clean_name, brand_group, price, item_url, updated_at)
-      VALUES ('domain-offer', 'domain-shop', 'domain-group', 'domain', 'domain', 'Codex', 1, ?, '2026-11-01')`).bind(oldItem),
+      VALUES (?, ?, ?, 'domain', 'domain', 'Codex', 1, ?, '2026-11-01')`).bind(offerId, shopId, groupKey, oldItem),
     env.DB.prepare(`INSERT INTO product_groups
       (group_key, display_name, brand_group, min_price, median_price, max_price, shop_count, offer_count,
        lead_shop_id, lead_shop_name, lead_shop_url, lead_item_url, stock_status, offers_preview_json, updated_at)
-      VALUES ('domain-group', 'domain', 'Codex', 1, 1, 1, 1, 1, 'domain-shop', 'domain shop', ?, ?, 'normal', ?, '2026-11-01')`)
-      .bind(oldShop, oldItem, offersPreview),
+      VALUES (?, 'domain', 'Codex', 1, 1, 1, 1, 1, ?, 'domain shop', ?, ?, 'normal', ?, '2026-11-01')`)
+      .bind(groupKey, shopId, oldShop, oldItem, offersPreview),
+    env.DB.prepare("INSERT INTO open_store_urls (system_type, url) VALUES (?, ?)")
+      .bind(groupKey, `https://${source}${openStoreSuffix}`),
   ]);
-  const migration = env.TEST_MIGRATIONS.find(entry => entry.name === "0029_market16688_store_domain.sql")!;
+  const migration = env.TEST_MIGRATIONS.find(entry => entry.name === migrationName)!;
   await env.DB.batch(migration.queries.map(sql => env.DB.prepare(sql)));
-  const shop = await env.DB.prepare("SELECT shop_url, canonical_url, product_summary_json FROM shops WHERE id='domain-shop'")
-    .first<{ shop_url: string; canonical_url: string; product_summary_json: string }>();
-  expect(shop?.shop_url).toBe("https://www.16688.store/shop/S-domain?ref=a");
+  const shop = await env.DB.prepare("SELECT shop_url, canonical_url, product_summary_json FROM shops WHERE id=?")
+    .bind(shopId).first<{ shop_url: string; canonical_url: string; product_summary_json: string }>();
+  expect(shop?.shop_url).toBe(newShop);
   expect(shop?.canonical_url).toBe(shop?.shop_url);
-  expect(JSON.parse(shop!.product_summary_json)).toEqual([{ items: [{ itemUrl: "https://www.16688.store/goods/G-domain#info" }, { itemUrl: unrelated }] }]);
-  expect(await env.DB.prepare("SELECT item_url FROM offers WHERE id='domain-offer'").first("item_url"))
-    .toBe("https://www.16688.store/goods/G-domain#info");
-  const group = await env.DB.prepare("SELECT lead_shop_url, lead_item_url, offers_preview_json FROM product_groups WHERE group_key='domain-group'")
-    .first<{ lead_shop_url: string; lead_item_url: string; offers_preview_json: string }>();
+  expect(JSON.parse(shop!.product_summary_json)).toEqual([{ items: [{ itemUrl: newItem }, { itemUrl: unrelated }] }]);
+  expect(await env.DB.prepare("SELECT item_url FROM offers WHERE id=?").bind(offerId).first("item_url"))
+    .toBe(newItem);
+  const group = await env.DB.prepare("SELECT lead_shop_url, lead_item_url, offers_preview_json FROM product_groups WHERE group_key=?")
+    .bind(groupKey).first<{ lead_shop_url: string; lead_item_url: string; offers_preview_json: string }>();
   expect(group?.lead_shop_url).toBe(shop?.shop_url);
-  expect(group?.lead_item_url).toBe("https://www.16688.store/goods/G-domain#info");
+  expect(group?.lead_item_url).toBe(newItem);
   expect(JSON.parse(group!.offers_preview_json)).toEqual([{ shopUrl: group?.lead_shop_url, itemUrl: group?.lead_item_url, note: oldShop }]);
+  expect(await env.DB.prepare("SELECT url FROM open_store_urls WHERE system_type=?").bind(groupKey).first("url"))
+    .toBe(`https://${host}${openStoreSuffix}`);
   const again = await env.DB.batch(migration.queries.map(sql => env.DB.prepare(sql)));
   expect(again.every(result => !result.meta.changes)).toBe(true);
 });
@@ -48,12 +62,12 @@ it('识别 16688 详情和商品，保留缺货并区分空列表与异常响应
   return Response.json({code:1,data:{list:[{goods_no:'G001',name:'商品一',price:12,stock_available_quantity:0,stock_available_status:'out'}]}});
  });
  try {
-  const shop={shop_url:'https://www.16688.com.cn/shop/S447917',canonical_url:'https://www.16688.com.cn/shop/S447917',shop_name:'测试',telegram:'',shop_sell_count:null} as ShopRecord;
+  const shop={shop_url:'https://www.16688.store/shop/S447917',canonical_url:'https://www.16688.store/shop/S447917',shop_name:'测试',telegram:'',shop_sell_count:null} as ShopRecord;
   const snapshot = await market16688Adapter.fetchSnapshot(shop, env);
-  expect(snapshot.canonicalUrl).toBe("https://www.16688.store/shop/S447917");
+  expect(snapshot.canonicalUrl).toBe("https://www.16688.com.cn/shop/S447917");
   expect(snapshot.items).toHaveLength(1);
-  expect(snapshot.items[0]).toMatchObject({ itemKey: "G001", stockCount: 0, itemUrl: "https://www.16688.store/goods/G001" });
-  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual(Array(3).fill("www.16688.store"));
+  expect(snapshot.items[0]).toMatchObject({ itemKey: "G001", stockCount: 0, itemUrl: "https://www.16688.com.cn/goods/G001" });
+  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).hostname)).toEqual(Array(3).fill("www.16688.com.cn"));
   fetchMock.mockImplementation(async input=>String(input).includes('goodsCategory/list')?Response.json({code:1,data:[]}):String(input).endsWith('/shop/detail')?Response.json({code:1,data:{shop_no:'S447917'}}):Response.json({code:1,data:{list:[]}}));
   expect((await market16688Adapter.fetchSnapshot(shop,env)).items).toEqual([]);
   fetchMock.mockImplementation(async input=>String(input).includes('goodsCategory/list')?Response.json({code:1,data:[]}):String(input).endsWith('/shop/detail')?Response.json({code:1,data:{shop_no:'S447917'}}):Response.json({code:1,data:{}}));
