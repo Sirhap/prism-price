@@ -44,6 +44,7 @@ export const NON_PLAN_GROUPS: ReadonlySet<string> = new Set([
   "软件工具",
   "数字素材",
   "工具教程",
+  "组合会员",
 ]);
 
 /** 不存在套餐周期概念的品牌分组（切换至这些分组时清除 duration） */

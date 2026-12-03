@@ -37,6 +37,7 @@ export const PRODUCT_GROUPS = [
   "社交会员",
   "网盘服务",
   "生活优惠",
+  "组合会员",
   "其它",
 ] as const;
 

@@ -124,7 +124,7 @@ describe("可配置品牌规则", () => {
     // 跨品牌模型名与三合一套餐归属修复
     ["gemini pro Antigravity 成品号反重力pro opus 3.6/5.5", "", "Antigravity"],
     ["Gemini ultra 20X 独享opus，独享flow2.5w", "", "Gemini"],
-    ["GroK Plus((GroK·X·Cursor 三合一订阅) ) 月卡", "", "其它"],
+    ["GroK Plus((GroK·X·Cursor 三合一订阅) ) 月卡", "", "组合会员"],
     ["SupergroK 7-10天会员号--【带SSO-bot勿拍,cursor勿拍】", "", "Grok"],
     ["Super gr0k ultra月卡成品", "", "Grok"],
     ["Gr0k Ultra成品1个月", "", "Grok"],

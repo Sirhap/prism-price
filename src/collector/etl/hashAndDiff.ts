@@ -1,5 +1,6 @@
 import brandRules from "../../config/brand-rules.json";
 import type { BrandRule } from "./brandClassifier";
+import { PRODUCT_GROUPS, type ProductGroup } from "../../types";
 import type {
   NormalizedOffer,
   RawShopSnapshot,
@@ -17,7 +18,7 @@ import { observeZeroStock, stockWarningDay } from "./stockObservations";
 
 const snapshotBrandRules: readonly BrandRule[] = brandRules;
 
-export const SNAPSHOT_NORMALIZATION_VERSION = 12;
+export const SNAPSHOT_NORMALIZATION_VERSION = 13;
 
 /**
  * 计算店铺快照的 SHA-256 摘要（使用原生 Web Crypto，CPU 耗时极低）
@@ -57,7 +58,7 @@ export async function computeSnapshotHash(snapshot: RawShopSnapshot): Promise<st
     .join("");
 }
 
-function buildProductSummaryJson(offers: Array<Pick<NormalizedOffer, "brandGroup" | "cleanName" | "price" | "itemUrl">>): string {
+export function buildProductSummaryJson(offers: Array<Pick<NormalizedOffer, "brandGroup" | "cleanName" | "price" | "itemUrl">>): string {
   const grouped = new Map<
     string,
     { group: string; count: number; items: Array<{ name: string; price: number; itemUrl: string }> }
@@ -80,6 +81,24 @@ function buildProductSummaryJson(offers: Array<Pick<NormalizedOffer, "brandGroup
   }
 
   return JSON.stringify([...grouped.values()]);
+}
+
+export function reviewedOfferSourceKey(rawName: string, shopCategory: string): string {
+  return JSON.stringify([rawName, shopCategory]);
+}
+
+/** Keep an audited category and its isolated group while the source listing matches the audit. */
+function applyReviewedOfferGroup(offer: NormalizedOffer, previous?: Record<string, unknown>): NormalizedOffer {
+  const group = previous?.reviewed_brand_group as ProductGroup | undefined;
+  if (!group || !PRODUCT_GROUPS.includes(group) || previous?.brand_group !== group ||
+      previous?.reviewed_source_key !== reviewedOfferSourceKey(offer.rawName, offer.shopCategory)) return offer;
+  return {
+    ...offer,
+    brandGroup: group,
+    groupKey: String(previous.group_key),
+    ...(group === "中转" ? { attrType: "api", attrPlan: "" } :
+      group === "组合会员" ? { attrType: "", attrPlan: "" } : {}),
+  };
 }
 
 interface OfferWithShopRow {
@@ -467,15 +486,17 @@ export async function persistShopSnapshot(
   }
 
   // 发生变化：执行完整清洗与增量替换（入库前兜底剔除测试/补差价等占位条目）
-  const normalizedOffers = snapshot.items
-    .filter((item) => !isNonSalePlaceholderItem(item.rawName, item.shopCategory, item.price))
-    .map((item) => normalizeOffer(shop.id, item, nowIso, details?.classifications.get(item.itemKey)));
-  const summaryJson = buildProductSummaryJson(normalizedOffers);
-
   // 读取已有报价一次，按所有持久字段比较；保留未变化行的 updated_at。
   const { results: existingRows } = await db.prepare("SELECT * FROM offers WHERE shop_id = ?")
     .bind(shop.id).all<Record<string, unknown>>();
   const existing = new Map((existingRows || []).map((row) => [String(row.id), row]));
+  const normalizedOffers = snapshot.items
+    .filter((item) => !isNonSalePlaceholderItem(item.rawName, item.shopCategory, item.price))
+    .map((item) => {
+      const offer = normalizeOffer(shop.id, item, nowIso, details?.classifications.get(item.itemKey));
+      return applyReviewedOfferGroup(offer, existing.get(offer.id));
+    });
+  const summaryJson = buildProductSummaryJson(normalizedOffers);
   const columns: Array<[keyof NormalizedOffer, string]> = [
     ["groupKey", "group_key"], ["rawName", "raw_name"], ["cleanName", "clean_name"],
     ["brandGroup", "brand_group"], ["shopCategory", "shop_category"],

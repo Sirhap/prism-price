@@ -37,6 +37,7 @@ const BRAND_GROUP_ORDER = [
   "社交会员",
   "网盘服务",
   "生活优惠",
+  "组合会员",
   "其它",
 ];
 
@@ -78,6 +79,7 @@ const GROUP_DISPLAY_NAMES_EN = {
   软件工具: "Software & Tools",
   数字素材: "Digital Assets",
   工具教程: "Tools & Guides",
+  组合会员: "Membership Bundles",
   其它: "Others",
 };
 
@@ -93,7 +95,7 @@ const GROUP_CANONICAL_MAP = new Map([
 ]);
 
 /** 不存在订阅套餐概念的品牌分组 */
-const NON_PLAN_GROUPS = new Set(["Muse", "AI视频", "AI绘图", "AI音乐", "手机卡", "游戏商品", "影音会员", "社交会员", "网盘服务", "生活优惠", "AI创作", "DeepSeek", "中转", "虚拟卡", "代理IP", "邮箱账号", "平台账号", "接码服务", "云手机", "软件工具", "数字素材", "工具教程"]);
+const NON_PLAN_GROUPS = new Set(["Muse", "AI视频", "AI绘图", "AI音乐", "手机卡", "游戏商品", "影音会员", "社交会员", "网盘服务", "生活优惠", "AI创作", "DeepSeek", "中转", "虚拟卡", "代理IP", "邮箱账号", "平台账号", "接码服务", "云手机", "软件工具", "数字素材", "工具教程", "组合会员"]);
 
 /** 不存在套餐周期概念的品牌分组 */
 const NON_DURATION_GROUPS = new Set(["手机卡", "游戏商品", "生活优惠", "虚拟卡", "邮箱账号", "平台账号", "中转", "数字素材", "工具教程"]);

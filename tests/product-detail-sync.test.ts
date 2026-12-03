@@ -1,7 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { applyD1Migrations, env } from "cloudflare:test";
+import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { beforeAll, expect, it, vi } from "vitest";
 import { ingestPushedSnapshots } from "../src/collector/scheduler";
+import { reviewedOfferSourceKey } from "../src/collector/etl/hashAndDiff";
 
 beforeAll(async () => { await applyD1Migrations(env.DB, env.TEST_MIGRATIONS); });
 
@@ -32,6 +33,37 @@ async function labels(shopId: string) {
   return results.map(row => [row.raw_name, row.brand_group]);
 }
 
+it("归类回填与组合会员筛选保留独立报价，来源目录改变后重新判断", async () => {
+  const entry = pushedOffer("reviewed-categories", "example.test", [
+    ["a", "100刀"], ["b", "Grok / Cursor 三合一订阅"], ["c", "Grok Premium 月卡"],
+  ]);
+  await ingestPushedSnapshots(env, [entry]);
+  const offerId = `${entry.shopId}:a`;
+  const groupKey = await env.DB.prepare("SELECT group_key FROM offers WHERE id = ?").bind(offerId).first("group_key");
+  await env.DB.prepare(`UPDATE offers SET brand_group='中转', reviewed_brand_group='中转', reviewed_source_key=? WHERE id=?`)
+    .bind(reviewedOfferSourceKey("100刀", "其它"), offerId).run();
+
+  entry.snapshot.items[0].price = 18;
+  await ingestPushedSnapshots(env, [entry]);
+  expect(await env.DB.prepare("SELECT brand_group, group_key, price, attr_type FROM offers WHERE id=?").bind(offerId).first())
+    .toMatchObject({ brand_group: "中转", group_key: groupKey, price: 18, attr_type: "api" });
+  expect(await env.DB.prepare("SELECT brand_group FROM product_groups WHERE group_key=?").bind(groupKey).first("brand_group"))
+    .toBe("中转");
+
+  const response = await SELF.fetch(`http://localhost/api/products?group=${encodeURIComponent("组合会员")}`);
+  expect(response.ok).toBe(true);
+  const catalog = await response.json<{ total: number; items: Array<{ group: string }> }>();
+  expect(catalog.total).toBeGreaterThan(0);
+  expect(catalog.items.length).toBeGreaterThan(0);
+  expect(catalog.items.every((row) => row.group === "组合会员")).toBe(true);
+
+  entry.snapshot.items[0].shopCategory = "目录已改名";
+  await ingestPushedSnapshots(env, [entry]);
+  expect(await env.DB.prepare("SELECT brand_group FROM offers WHERE id=?").bind(offerId).first("brand_group"))
+    .toBe("其它");
+  expect((await labels(entry.shopId)).slice(1)).toEqual([["Grok / Cursor 三合一订阅", "组合会员"], ["Grok Premium 月卡", "Grok"]]);
+});
+
 it("按店限量补查，未变快照继续排查未核对的商品，成功后复用分类", async () => {
   const entry = pushedOffer("detail-budget", "pay.ldxp.cn", [
     ["a", "12刀"], ["b", "优惠月卡"], ["c", "独享"], ["d", "Claude Pro 月卡"],
@@ -46,7 +78,7 @@ it("按店限量补查，未变快照继续排查未核对的商品，成功后�
       expect.objectContaining({ method: "POST", body: '{"goods_key":"a"}', redirect: "error" }));
     expect(await labels(entry.shopId)).toEqual([
       ["12刀", "中转"], ["优惠月卡", "中转"], ["独享", "其它"], ["Claude Pro 月卡", "Claude"],
-      ["Grok / Cursor 三合一订阅", "其它"], ["苹果美区礼品卡", "其它"],
+      ["Grok / Cursor 三合一订阅", "组合会员"], ["苹果美区礼品卡", "其它"],
     ]);
     const second = await ingestPushedSnapshots(env, [entry]);
     expect(second.updatedCount).toBe(1);

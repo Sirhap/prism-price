@@ -257,7 +257,8 @@ function classifyProductTitle(rawName: string, shopCategory: string): ProductCla
   const titleAttributes = parseAttributes(title);
   if (hasNamedMultiProductBundle(title) || (MULTI_PRODUCT_BUNDLE.test(title) && hasNamedMultiProductBundle(fullTitle.replace(NEGATED_SPEC, " ")))) {
     return {
-      brandGroup: "其它", attributes: { ...titleAttributes, attrType: "", attrPlan: "", attrDuration: "", attrSms: "", attrRegion: "" },
+      brandGroup: /grok/.test(title) && /\bcursor\b/.test(title) ? "组合会员" : "其它",
+      attributes: { ...titleAttributes, attrType: "", attrPlan: "", attrDuration: "", attrSms: "", attrRegion: "" },
       evidence: "conflict", reasons: ["multiple-subjects"], isolateOffer: true,
     };
   }
