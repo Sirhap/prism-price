@@ -18,7 +18,7 @@ import { observeZeroStock, stockWarningDay } from "./stockObservations";
 
 const snapshotBrandRules: readonly BrandRule[] = brandRules;
 
-export const SNAPSHOT_NORMALIZATION_VERSION = 13;
+export const SNAPSHOT_NORMALIZATION_VERSION = 14;
 
 /**
  * 计算店铺快照的 SHA-256 摘要（使用原生 Web Crypto，CPU 耗时极低）

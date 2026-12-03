@@ -23,11 +23,11 @@ const snapshot: RawShopSnapshot = {
   ],
 };
 
-const BASE_HASH = "98b8f62c86abc4f1c0938d6ca64b78e0eb82e69824e579c1f363f29076936361";
+const BASE_HASH = "76617e7765233bc598c64ea88816766f4ec651d433813c020f3442c66c505cdd";
 
 describe("商品快照摘要", () => {
-  it("归一化版本为 13", () => {
-    expect(SNAPSHOT_NORMALIZATION_VERSION).toBe(13);
+  it("归一化版本为 14", () => {
+    expect(SNAPSHOT_NORMALIZATION_VERSION).toBe(14);
   });
 
   it("基线快照摘要稳定，商品顺序不影响结果", async () => {
@@ -43,16 +43,16 @@ describe("商品快照摘要", () => {
 
   it("空店、店铺链接、展示开关与商品链接变化会改变摘要", async () => {
     expect(await computeSnapshotHash({ ...snapshot, items: [] }))
-      .toBe("e8cbad95072e38bc4b85f1345376479e8058a94227d63948474440d30e76fb5b");
+      .toBe("f978b3d9164019be22536ecba523588f78678634d994ddf94efb71399e42339a");
     expect(await computeSnapshotHash({ ...snapshot, canonicalUrl: "https://new.example/" }))
-      .toBe("c3c91d1a785fe8bcb3a25f73e427fe66eae2d1dfcb668ad37754728a6556f096");
+      .toBe("a5e7c2c20b1023cb51877942bdd71808e7d5cda52a568abd790c140029d4134d");
     expect(await computeSnapshotHash({ ...snapshot, salesVisible: false }))
-      .toBe("02f62cea79f7fa789a5214ac4f05a6aa230969ed1e73608ab6b5119aa773bf0a");
+      .toBe("22176e8e89df18f08db0034ce0a018a73520a630c7918a8aeac3c9ed1026aa53");
     expect(await computeSnapshotHash({ ...snapshot, depositVisible: true }))
-      .toBe("54eaff13e9bfe84842100f4d010cf7d6d23b3d3391efe21209c2cb6e7dda2089");
+      .toBe("f3e085d7550786e592ba494e6fae54268af2ca02e3b3c6974216847898b7a141");
     expect(await computeSnapshotHash({
       ...snapshot,
       items: snapshot.items.map((item, index) => (index === 0 ? { ...item, itemUrl: "https://new.example/item" } : item)),
-    })).toBe("e96b98379669875032a470fe14c87d71087bf19303f6bdd8b1a8040b8c18885e");
+    })).toBe("6702b1653571c2444c43c0463f0018f8ed940aa5bcefe99fa03bb97e3fbcb032");
   });
 });

@@ -39,6 +39,7 @@ const BUNDLE_PRODUCTS: readonly EvidenceRule[] = [
   ["Codex", /\bcodex\b/],
   ["Claude", /claude|克劳德/],
   ["Gemini", /gemini|google\s*ai\s*(?:pro|ultra)/],
+  ["Kimi", /\bkimi(?![a-z])|月之暗面/],
   ["Grok", /grok|格洛克/],
   ["Cursor", /cursor/],
   ["平台账号", /(?:订阅\s*x\b|\bx\s*(?:订阅|premium|会员)|[+·/|,，]\s*x(?:$|[^a-z0-9])|x\s*[/+·]\s*cursor)/],

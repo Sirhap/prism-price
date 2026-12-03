@@ -181,6 +181,7 @@ const ACCOUNT_QUALIFIER = /^(?:已接|未接|一号一|带|含|自带|附带|可
 const LEGACY_CHATGPT = /chatgpt|openai|\boai\b|\bgp[.\s/_-]*t\b|g皮t|\bg\s*[-_.]?\s*(?:plus|free|go|pro|team|business|账号|成品|普号)|\b(?:gptplus|gfree|gpro|ghatcpt|jpt|pgt)\b/;
 const CREDIT_RELAY = /(?:网页|订阅|站点)镜像|镜像站|(?:api|中转).{0,12}号池|(?:\d+\s*(?:美元|美金|刀)).{0,20}号池|\b(?:api|token)\s*[-·]?\s*\d+\s*(?:美元|美金|刀)|(?:\bapi\b(?=[^|\n]{0,24}(?:额度|余额|中转|站|tokens?|\d+\s*(?:刀|u|元))))|(?:中转.{0,12}(?:额度|余额|兑换码|卡密|充值))|(?:api\b.*(?:tok[e]?ns?|请求))/;
 const EXPLICIT_PRODUCT_RULES: ReadonlyArray<readonly [ProductGroup, RegExp, string]> = [
+  ["Kimi", /^(?:[【[(][^】)\]]{1,16}[】)\]]\s*)?(?:kimi(?![a-z])|月之暗面|moonshot(?:\s+ai)?\b)[^|]{0,36}(?:会员|订阅|[日天周月季年]卡|账号|成品号|代充|直充|续费|coding\s*plan)/, "kimi-membership"],
   ["AI绘图", /\bfirefly\b|\bleonardo\b|\bopenart\b|醒图|生图(?:点数|算力|积分|卡|额度)|(?:plus[- ]?)?image[- ]?2\.[56](?:生图|图片|积分|兑换)/, "image-product"],
   ["AI创作", /\b(?:libtv|genspark|toonflow)\b|织梦aigc|adobe\s+express|ai画布漫剧/, "creation-product"],
   ["数字素材", /(?:搞笑|来电|个性)铃声|无水印(?:视频|作品)?素材包|课件.{0,16}(?:ppt|幻灯片)/, "digital-asset-product"],
@@ -298,7 +299,7 @@ function classifyProductTitle(rawName: string, shopCategory: string): ProductCla
   const veoFamilySeat = /^google\s*ai\s*ultra$/.test(category) && /\bveo\s*3\b.*\bultra\b.*家庭组/.test(title);
   const idDirectory = /^(?:ios\s*id|apple\s*id|苹果\s*id)(?:账户|账号)?$/.test(category);
   const regionalId = idDirectory && /人工交付|邮寄|[a-z]{3,}区id|苹果id/.test(title);
-  const listingNeedsConfirmation = /(?:^|[^a-z])kimi(?:[\s.0-9]*pro)?[\s\d.]*(?:日|周|月|年)卡|硬件钱包|(?:升级|开通).{0,5}咨询客服|^oai$|^g\d+[a-z]额度$|(?:买货|购物|商城)站余额码/.test(title);
+  const listingNeedsConfirmation = /硬件钱包|(?:升级|开通).{0,5}咨询客服|^oai$|^g\d+[a-z]额度$|(?:买货|购物|商城)站余额码/.test(title);
   const gService = /(?:401重提授权|重提授权cdk).{0,10}(?:次卡|卡密)/.test(title) && /(?:\bg\b|gpt|openai|chatgpt)\s*(?:free|普号)/.test(category)
     || /\bg\s*(?:\d+\s*)?(?:点数|cyber\s*认证)/.test(title)
     || /(?:^|\s|[【[(])g\s*[|/·—-].{0,14}(?:普号|成品号|独享)(?![^|]{0,8}gemini)/.test(title)

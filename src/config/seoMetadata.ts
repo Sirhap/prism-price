@@ -115,6 +115,16 @@ export const BRAND_SEO_PROFILES: Readonly<Record<string, BrandSeoProfile>> = {
     keywords: ["xAI组合会员", "Grok", "Cursor", "X 订阅"],
     faqs: [],
   },
+  Kimi: {
+    group: "Kimi",
+    slug: "Kimi",
+    title: "Kimi 会员与 Kimi Code 卡网比价",
+    summary: "比较公开店铺收录的 Kimi 会员和编程套餐报价，核对套餐有效期与交付方式。",
+    officialPriceNote: "会员档位和权益以 Kimi 官网为准。",
+    compareTips: "对比前请确认是否包含 Kimi Code 权益及实际使用期限。",
+    keywords: ["Kimi", "Kimi Code", "月之暗面", "Kimi 会员"],
+    faqs: [],
+  },
   DeepSeek: {
     group: "DeepSeek",
     slug: "DeepSeek",

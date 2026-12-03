@@ -11,6 +11,7 @@ export const PRODUCT_GROUPS = [
   "Kiro",
   "Antigravity",
   "DeepSeek",
+  "Kimi",
   "Muse",
   "智谱",
   "Augment",

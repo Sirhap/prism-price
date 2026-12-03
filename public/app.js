@@ -11,6 +11,7 @@ const BRAND_GROUP_ORDER = [
   "Kiro",
   "Antigravity",
   "DeepSeek",
+  "Kimi",
   "Muse",
   "智谱",
   "Augment",
@@ -2294,12 +2295,14 @@ function renderBrandChips() {
   const facets = state.productsData?.facets?.groups || {};
   const baseline = state.catalogGroupCounts;
   const totalAll = Object.values(facets).reduce((sum, n) => sum + Number(n || 0), 0);
-  const chatAndCoding = BRAND_GROUP_ORDER.slice(0, 15);
+  const creativeStart = BRAND_GROUP_ORDER.indexOf("AI视频");
+  const infrastructureStart = BRAND_GROUP_ORDER.indexOf("中转");
+  const chatAndCoding = BRAND_GROUP_ORDER.slice(0, creativeStart);
   chatAndCoding.splice(chatAndCoding.indexOf("Grok") + 1, 0, "组合会员");
   const sections = [
     [L("AI 对话与编程", "AI Chat & Coding"), chatAndCoding],
-    [L("AI 视频与创作", "AI Video & Creative"), BRAND_GROUP_ORDER.slice(15, 19)],
-    [L("数字账号与基建", "Digital Accounts & Infra"), BRAND_GROUP_ORDER.slice(19).filter((group) => group !== "组合会员")],
+    [L("AI 视频与创作", "AI Video & Creative"), BRAND_GROUP_ORDER.slice(creativeStart, infrastructureStart)],
+    [L("数字账号与基建", "Digital Accounts & Infra"), BRAND_GROUP_ORDER.slice(infrastructureStart).filter((group) => group !== "组合会员")],
   ];
   const hasNonQueryFilters =
     state.type !== "all" ||
