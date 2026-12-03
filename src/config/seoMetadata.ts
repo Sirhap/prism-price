@@ -105,6 +105,16 @@ export const BRAND_SEO_PROFILES: Readonly<Record<string, BrandSeoProfile>> = {
     keywords: ["Grok", "SuperGrok", "xAI", "Grok 比价"],
     faqs: [],
   },
+  组合会员: {
+    group: "组合会员",
+    slug: "组合会员",
+    title: "xAI组合会员卡网比价",
+    summary: "浏览公开店铺收录的 xAI 组合会员报价，按权益、套餐档位和有效期比较不同报价。",
+    officialPriceNote: "官方套餐及地区定价以 xAI 官网为准。",
+    compareTips: "请在源站确认套餐包含的权益、有效期和交付方式。",
+    keywords: ["xAI组合会员", "Grok", "Cursor", "X 订阅"],
+    faqs: [],
+  },
   DeepSeek: {
     group: "DeepSeek",
     slug: "DeepSeek",

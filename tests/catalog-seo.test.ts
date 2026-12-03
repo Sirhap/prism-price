@@ -160,6 +160,8 @@ it('支持目录总览、品牌专题、对接码专题、结构化商品/店铺
   expect(brandsHtml).toContain('Codex');
   expect(brandsHtml).toContain('Claude');
   expect(brandsHtml).toContain('Gemini');
+  expect(brandsHtml).toContain(`href="/catalog/brands/${encodeURIComponent('组合会员')}/">`);
+  expect(brandsHtml).toContain('<strong>xAI组合会员</strong>');
 
   // Codex 品牌专题与不存在品牌 404
   const codexBrand = await SELF.fetch('http://localhost/catalog/brands/Codex/');

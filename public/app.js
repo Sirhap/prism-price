@@ -46,6 +46,7 @@ const GROUP_DISPLAY_NAMES = {
   中转: "中转额度",
   代理IP: "代理 / IP",
   工具教程: "工具与教程",
+  组合会员: "xAI组合会员",
 };
 
 function isEn() {
@@ -79,7 +80,7 @@ const GROUP_DISPLAY_NAMES_EN = {
   软件工具: "Software & Tools",
   数字素材: "Digital Assets",
   工具教程: "Tools & Guides",
-  组合会员: "Membership Bundles",
+  组合会员: "xAI Membership Bundles",
   其它: "Others",
 };
 
@@ -92,6 +93,8 @@ const GROUP_CANONICAL_MAP = new Map([
   ["代理 / ip", "代理IP"],
   ["代理/ip", "代理IP"],
   ["工具与教程", "工具教程"],
+  ["xai组合会员", "组合会员"],
+  ["membership bundles", "组合会员"],
 ]);
 
 /** 不存在订阅套餐概念的品牌分组 */

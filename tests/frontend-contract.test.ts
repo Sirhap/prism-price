@@ -2,6 +2,7 @@
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
+  GROUP_DISPLAY_NAMES,
   NON_DURATION_GROUPS,
   NON_PLAN_GROUPS,
   PRODUCT_DURATION_OPTIONS,
@@ -9,6 +10,7 @@ import {
   PRODUCT_PRICE_OPTIONS,
   PRODUCT_SORT_OPTIONS,
   PRODUCT_TYPE_OPTIONS,
+  normalizeProductGroup,
 } from "../src/routes/search";
 import { PRODUCT_GROUPS } from "../src/types";
 
@@ -87,6 +89,9 @@ describe("前端静态资源与前后端契约对齐验证", () => {
     const brandBlock = extractJsBlock(js, "const BRAND_GROUP_ORDER = [");
     const brands = [...brandBlock.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     expect(brands).toEqual([...PRODUCT_GROUPS]);
+    expect(GROUP_DISPLAY_NAMES["组合会员"]).toBe("xAI组合会员");
+    expect(extractJsBlock(js, "const GROUP_DISPLAY_NAMES = {")).toContain('组合会员: "xAI组合会员"');
+    expect(normalizeProductGroup("xAI组合会员")).toBe("组合会员");
 
     const nonPlanBlock = extractJsBlock(js, "const NON_PLAN_GROUPS = new Set([");
     const nonPlanGroups = [...nonPlanBlock.matchAll(/"([^"]+)"/g)].map((m) => m[1]);

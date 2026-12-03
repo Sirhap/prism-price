@@ -66,6 +66,7 @@ export const GROUP_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   中转: "中转额度",
   代理IP: "代理 / IP",
   工具教程: "工具与教程",
+  组合会员: "xAI组合会员",
 };
 
 const PRODUCT_TYPE_SET: ReadonlySet<string> = new Set(PRODUCT_TYPE_OPTIONS);
@@ -81,6 +82,8 @@ const GROUP_CANONICAL_MAP = new Map<string, string>([
   ["代理 / ip", "代理IP"],
   ["代理/ip", "代理IP"],
   ["工具与教程", "工具教程"],
+  ["xai组合会员", "组合会员"],
+  ["xai membership bundles", "组合会员"],
 ]);
 
 export interface AppliedProductFilters {
