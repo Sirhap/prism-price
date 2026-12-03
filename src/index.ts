@@ -20,7 +20,7 @@ const HOME_ASSET_PRELOADS = [
   '</styles.css?v=sponsor-strip>; rel=preload; as=style',
   '</i18n.js?v=sponsor-strip>; rel=preload; as=script',
   '</select-picker.js?v=20261119-dropdowns>; rel=preload; as=script',
-  '</app.js?v=xai-membership-bundles>; rel=preload; as=script',
+  '</app.js?v=xai-chat-section>; rel=preload; as=script',
 ].join(", ");
 
 /** Only preload list requests that match the exact default URL built by app.js. */

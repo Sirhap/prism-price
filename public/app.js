@@ -2294,10 +2294,12 @@ function renderBrandChips() {
   const facets = state.productsData?.facets?.groups || {};
   const baseline = state.catalogGroupCounts;
   const totalAll = Object.values(facets).reduce((sum, n) => sum + Number(n || 0), 0);
+  const chatAndCoding = BRAND_GROUP_ORDER.slice(0, 15);
+  chatAndCoding.splice(chatAndCoding.indexOf("Grok") + 1, 0, "组合会员");
   const sections = [
-    [L("AI 对话与编程", "AI Chat & Coding"), BRAND_GROUP_ORDER.slice(0, 15)],
+    [L("AI 对话与编程", "AI Chat & Coding"), chatAndCoding],
     [L("AI 视频与创作", "AI Video & Creative"), BRAND_GROUP_ORDER.slice(15, 19)],
-    [L("数字账号与基建", "Digital Accounts & Infra"), BRAND_GROUP_ORDER.slice(19)],
+    [L("数字账号与基建", "Digital Accounts & Infra"), BRAND_GROUP_ORDER.slice(19).filter((group) => group !== "组合会员")],
   ];
   const hasNonQueryFilters =
     state.type !== "all" ||
