@@ -108,6 +108,75 @@ function ask(question: string, init: RequestInit = {}) {
   });
 }
 
+describe("店铺简介与店铺档案工具", () => {
+  it("search_shops 带出简介，get_shop_detail 按 id 返回完整档案", async () => {
+    const shopId = `ai-desc-${Date.now()}`;
+    const description = "主营 ChatGPT 成品号与代充，对接码：abc123";
+    await env.DB.prepare(
+      "INSERT INTO shops (id, shop_name, shop_url, canonical_url, adapter_type, next_sync_at, updated_at, description) VALUES (?,?,?,?,?,?,?,?)",
+    ).bind(shopId, "简介测试店", `https://example.com/${shopId}`, `https://example.com/${shopId}`, "manual", "2026-01-01", "2026-01-01", description).run();
+
+    await env.DB.prepare(
+      "UPDATE admin_settings SET ai_api_base = ?, ai_api_key = ?, ai_model = ? WHERE id = 1",
+    ).bind("https://mock-llm.example/v1", "sk-test", "mock-chat").run();
+
+    try {
+      const requestBodies: string[] = [];
+      let step = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.startsWith("https://mock-llm.example/")) {
+          throw new Error(`Unexpected external fetch: ${url}`);
+        }
+        requestBodies.push(String(init?.body ?? ""));
+        step += 1;
+        if (step === 1) {
+          return Response.json({
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  type: "function",
+                  function: { name: "search_shops", arguments: JSON.stringify({ q: "简介测试店" }) },
+                }],
+              },
+            }],
+          });
+        }
+        if (step === 2) {
+          return Response.json({
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  type: "function",
+                  function: { name: "get_shop_detail", arguments: JSON.stringify({ shop_id: shopId }) },
+                }],
+              },
+            }],
+          });
+        }
+        return Response.json({
+          choices: [{ message: { content: "这家店主营 ChatGPT 成品号与代充。" } }],
+        });
+      });
+
+      const outcome = await runAgentWithOutcome(env, "简介测试店的店铺简介是什么");
+      expect(outcome.result?.message).toContain("ChatGPT");
+      // 第 2 次请求回填了 search_shops 结果，第 3 次回填了 get_shop_detail 结果。
+      expect(requestBodies[1]).toContain(shopId);
+      expect(requestBodies[1]).toContain(description);
+      expect(requestBodies[2]).toContain(description);
+      expect(requestBodies[2]).toContain("对接码");
+    } finally {
+      await env.DB.prepare("DELETE FROM shops WHERE id = ?").bind(shopId).run();
+      await env.DB.prepare(
+        "UPDATE admin_settings SET ai_api_base = NULL, ai_api_key = NULL, ai_model = NULL WHERE id = 1",
+      ).run();
+    }
+  });
+});
+
 describe("POST /api/ai", () => {
   it("比价意图返回筛选参数与实时 API 地址", async () => {
     const response = await ask("便宜的 Claude 月付");

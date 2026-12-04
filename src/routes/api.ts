@@ -950,7 +950,7 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
 /**
  * GET /api/shops/:id - 轻量店铺介绍接口（绝不查询 offers，不返回商品清单或价格）
  */
-async function handleGetShopIntro(shopId: string, env: Env): Promise<Response> {
+export async function handleGetShopIntro(shopId: string, env: Env): Promise<Response> {
   const caps = await getShopColumnCapabilities(env.DB);
   await ensureSeedShops(env.DB, caps);
   const shopSource = shopReadSource(caps);

@@ -364,7 +364,6 @@ export async function handleAdminAiRequest(request: Request, env: Env): Promise<
 
   const outcome = await runAgentWithOutcome(env, question, config, {
     systemPrompt: ADMIN_SYSTEM_PROMPT,
-    maxRounds: 8,
     toolMaxTokens: 4096,
     toolTimeoutMs: 60000,
     summaryMaxTokens: 2048,

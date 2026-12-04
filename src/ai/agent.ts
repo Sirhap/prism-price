@@ -1,5 +1,5 @@
 import { SHOP_SYSTEMS } from "../collector/shopSystems";
-import { handleGetProducts, handleGetShops } from "../routes/api";
+import { handleGetProducts, handleGetShopIntro, handleGetShops } from "../routes/api";
 import {
   PRODUCT_DURATION_OPTIONS,
   PRODUCT_PLAN_OPTIONS,
@@ -54,8 +54,12 @@ export interface AgentRunOptions {
   summaryTimeoutMs?: number;
 }
 
-const MAX_ROUNDS = 3;
+/** 兜底上限：只为防止模型无限循环调用工具，正常查询远达不到。 */
+const MAX_ROUNDS_FALLBACK = 40;
 const INTERNAL_ORIGIN = "http://internal.local";
+/** 店铺简介按工具粒度截断，避免长简介挤占模型上下文。 */
+const SHOP_DESCRIPTION_LIMIT = 500;
+const SHOP_DETAIL_DESCRIPTION_LIMIT = 2000;
 
 const SYSTEM_PROMPT = [
   "你是棱镜比价（PRISM）的导购与站点助手，可调用工具查询真实商品报价、收录店铺与站点指南。",
@@ -63,7 +67,7 @@ const SYSTEM_PROMPT = [
   "1. 凡涉及价格、库存、商品规格、店铺或对接码，必须先调用工具获取数据，严禁编造价格、店铺名、库存或链接。",
   "2. 查商品优先用结构化参数（group、type、plan、duration、price、sort）；q 仅填未覆盖的具体型号或细分词（如 gpt-4o、claude code），切勿把品牌名或“便宜/月付/有货”重复放进 q（q 会按空格做严格分词 AND 匹配，容易查空）。",
   "3. 若带多条件查询返回 total=0，应立即放宽条件（先清空 q，或去掉 plan/duration）重查一次再下结论。",
-  "4. 查店铺或对接码/货源用 search_shops；查开店、对接码规则、收录、赞助、验证、售后边界用 get_site_guide。",
+  "4. 查店铺或对接码/货源用 search_shops；想看某家店的店铺简介、主营类别、销量与保证金等档案，用 search_shops 返回的 id 调 get_shop_detail；查开店、对接码规则、收录、赞助、验证、售后边界用 get_site_guide。",
   "5. 使用与用户相同的语言回答（默认简体中文，英文提问用英文），控制在 260 字以内；推荐商品时说明最低价、同款店铺数及库存/交付类型（如有），并提醒“实际价格与库存以店铺页面为准”。",
   "6. 资料或工具结果不足时如实说明；与比价或站点完全无关的问题简短回应并引导回比价查询。",
 ].join("\n");
@@ -76,7 +80,7 @@ export const ADMIN_SYSTEM_PROMPT = [
   "1. 凡涉及价格、库存、商品规格、店铺、对接码等站内数据，必须先调用工具获取真实数据，严禁编造价格、店铺名、库存、销量或链接。",
   "2. 查商品优先用结构化参数（group、type、plan、duration、price、sort）；q 仅填未覆盖的具体型号或细分词（如 gpt-4o、claude code），不要把品牌名或“便宜/月付/有货”重复放进 q。",
   "3. 多条件查询返回 total=0 时，应先放宽条件（清空 q 或去掉 plan/duration）重查一次再下结论。",
-  "4. 查店铺或对接码/货源用 search_shops；查开店、对接码规则、收录、赞助、验证、售后边界用 get_site_guide。",
+  "4. 查店铺或对接码/货源用 search_shops；想看某家店的店铺简介、主营类别、销量与保证金等档案，用 search_shops 返回的 id 调 get_shop_detail；查开店、对接码规则、收录、赞助、验证、售后边界用 get_site_guide。",
   "5. 使用与用户相同的语言回答（默认简体中文），尽量详实、结构清晰、重点突出；涉及价格时提醒“实际价格与库存以店铺页面为准”。",
   "6. 数据或工具结果不足时如实说明，不要臆造；不回答违法、有害或明显恶意诱导的内容。",
 ].join("\n");
@@ -117,7 +121,7 @@ const TOOL_DEFINITIONS: LlmToolDefinition[] = [
     type: "function",
     function: {
       name: "search_shops",
-      description: "搜索收录的卡网店铺。可按关键词、卡网系统、是否有对接码/分销码、是否有在售商品筛选。",
+      description: "搜索收录的卡网店铺。可按关键词、卡网系统、是否有对接码/分销码、是否有在售商品筛选。返回店铺 id、简介、主营类别与对接码。",
       parameters: {
         type: "object",
         properties: {
@@ -130,6 +134,20 @@ const TOOL_DEFINITIONS: LlmToolDefinition[] = [
             description: "卡网系统类型：ldxp=联动小铺，catfk=云猫寄售，16688=16688交易平台，acg-faka=二次元发卡，dujiaoka=独角数卡",
           },
         },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_shop_detail",
+      description: "查询单个店铺的完整档案：店铺简介原文、主营类别分布、卡网系统、对接码、在售商品数、销量与保证金、收录时间、最近同步时间与近 30 天销量趋势。shop_id 取自 search_shops 返回的 id。",
+      parameters: {
+        type: "object",
+        properties: {
+          shop_id: { type: "string", description: "店铺 id，必须来自 search_shops 的返回结果" },
+        },
+        required: ["shop_id"],
       },
     },
   },
@@ -238,6 +256,21 @@ async function runProductSearch(env: Env, args: Record<string, unknown>): Promis
   return { ok: true, content, items, total, apiUrl: `/api/products?${apiParams.toString()}` };
 }
 
+interface ShopCategorySummary {
+  label?: string;
+  count?: number;
+}
+
+function clip(text: string, limit: number): string {
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+function formatCategories(categories: ShopCategorySummary[] | undefined): string[] {
+  return (categories || [])
+    .slice(0, 6)
+    .map((category) => `${String(category.label || "")}(${Number(category.count || 0)})`);
+}
+
 async function runShopSearch(env: Env, args: Record<string, unknown>): Promise<ToolExecution> {
   const params = new URLSearchParams();
   const q = stringArg(args, "q");
@@ -254,20 +287,26 @@ async function runShopSearch(env: Env, args: Record<string, unknown>): Promise<T
   const response = await handleGetShops(new URL(`/api/shops?${params.toString()}`, INTERNAL_ORIGIN), env);
   const data = await response.json() as {
     shops?: Array<{
+      id?: string;
       shopName?: string;
       shopUrl?: string;
+      description?: string;
       productCount?: number;
       integrationCodes?: string[];
       systemTypeLabel?: string;
+      mainCategories?: ShopCategorySummary[];
     }>;
     total?: number;
   };
   const shops = (data.shops || []).slice(0, 5).map((shop) => ({
+    id: String(shop.id || ""),
     name: String(shop.shopName || ""),
     url: String(shop.shopUrl || ""),
     products: Number(shop.productCount || 0),
     system: shop.systemTypeLabel ? String(shop.systemTypeLabel) : "",
     codes: Array.isArray(shop.integrationCodes) ? shop.integrationCodes.slice(0, 5) : [],
+    categories: formatCategories(shop.mainCategories),
+    description: clip(String(shop.description || "").trim(), SHOP_DESCRIPTION_LIMIT),
   }));
   const total = Number(data.total || shops.length);
   return {
@@ -275,6 +314,67 @@ async function runShopSearch(env: Env, args: Record<string, unknown>): Promise<T
     content: JSON.stringify({ total, truncated: total > shops.length, shops }),
     total,
     apiUrl: `/api/shops?${params.toString()}`,
+  };
+}
+
+async function runShopDetail(env: Env, args: Record<string, unknown>): Promise<ToolExecution> {
+  const shopId = stringArg(args, "shop_id");
+  if (!shopId) {
+    return { ok: false, content: "缺少 shop_id，请先用 search_shops 查到店铺 id 再查询档案。" };
+  }
+  const response = await handleGetShopIntro(shopId, env);
+  if (!response.ok) {
+    return { ok: false, content: `未找到店铺（${shopId}），请先用 search_shops 确认店铺 id。` };
+  }
+  const data = await response.json() as {
+    shop?: {
+      id?: string;
+      shopName?: string;
+      shopUrl?: string;
+      description?: string;
+      integrationCodes?: string[];
+      mainCategories?: ShopCategorySummary[];
+      systemTypeLabel?: string;
+      syncSupported?: boolean;
+      syncState?: string;
+      lastError?: string;
+      createdAt?: string | null;
+      staleDays?: number;
+      lastSyncedAt?: string | null;
+      productCount?: number;
+      shopSellCount?: number | null;
+      ldxpProfile?: { salesVisible?: boolean; depositVisible?: boolean; depositMoney?: number | null };
+      salesTrend?: Record<string, unknown> | null;
+      shopSignals?: Record<string, unknown>;
+    };
+  };
+  const shop = data.shop;
+  if (!shop) {
+    return { ok: false, content: `店铺档案为空（${shopId}），请换一家店铺或重新搜索。` };
+  }
+  const description = String(shop.description || "").trim();
+  return {
+    ok: true,
+    content: JSON.stringify({
+      id: String(shop.id || shopId),
+      name: String(shop.shopName || ""),
+      url: String(shop.shopUrl || ""),
+      system: shop.systemTypeLabel ? String(shop.systemTypeLabel) : "",
+      description: description ? clip(description, SHOP_DETAIL_DESCRIPTION_LIMIT) : "该店铺没有公开简介。",
+      categories: formatCategories(shop.mainCategories),
+      codes: Array.isArray(shop.integrationCodes) ? shop.integrationCodes.slice(0, 5) : [],
+      products: Number(shop.productCount || 0),
+      sales: shop.shopSellCount ?? null,
+      deposit: shop.ldxpProfile?.depositVisible ? (shop.ldxpProfile.depositMoney ?? null) : null,
+      syncSupported: shop.syncSupported === true,
+      syncState: String(shop.syncState || ""),
+      lastError: clip(String(shop.lastError || ""), 200),
+      createdAt: shop.createdAt ?? null,
+      lastSyncedAt: shop.lastSyncedAt ?? null,
+      staleDays: Number(shop.staleDays || 0),
+      salesTrend: shop.salesTrend ?? null,
+      signals: shop.shopSignals ?? null,
+    }),
   };
 }
 
@@ -315,6 +415,9 @@ async function executeTool(env: Env, question: string, call: LlmToolCall): Promi
     if (call.function.name === "search_shops") {
       return await runShopSearch(env, args);
     }
+    if (call.function.name === "get_shop_detail") {
+      return await runShopDetail(env, args);
+    }
     if (call.function.name === "get_site_guide") {
       return runGuideSearch(question, args);
     }
@@ -335,7 +438,7 @@ function mergeSources(
 }
 
 /**
- * 工具调用型 Agent：模型自行决定查商品、店铺还是指南，最多 3 轮工具查询并确保输出汇总。
+ * 工具调用型 Agent：模型自行决定查商品、店铺、店铺档案还是指南，轮次不设上限（仅保留防死循环兜底），并确保输出汇总。
  */
 export async function runAgentWithOutcome(
   env: Env,
@@ -347,7 +450,7 @@ export async function runAgentWithOutcome(
   if (!config) return { result: null, fallbackReason: "no_config", config: null };
 
   const systemPrompt = options.systemPrompt ?? SYSTEM_PROMPT;
-  const maxRounds = Math.max(1, Math.min(12, options.maxRounds ?? MAX_ROUNDS));
+  const maxRounds = Math.max(1, Math.min(MAX_ROUNDS_FALLBACK, options.maxRounds ?? MAX_ROUNDS_FALLBACK));
   const toolMaxTokens = options.toolMaxTokens ?? 2000;
   const toolTimeoutMs = options.toolTimeoutMs ?? 30000;
   const summaryMaxTokens = options.summaryMaxTokens ?? 1200;
