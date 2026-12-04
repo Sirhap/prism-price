@@ -1,4 +1,4 @@
-import { normalizeProductQuery, normalizeShopSort, positiveInteger, productListPagination, PUBLIC_PRODUCT_RESULT_LIMIT, SHOP_PRODUCTS_PATH } from "../routes/search";
+import { normalizeProductQuery, normalizeShopBrands, normalizeShopSort, positiveInteger, productListPagination, PUBLIC_PRODUCT_RESULT_LIMIT, SHOP_PRODUCTS_PATH } from "../routes/search";
 import { stockCatalogWindowStart, STOCK_CATALOG_WINDOW_SECONDS } from "../routes/productStockFilter";
 import { normalizeShopSystem } from "../collector/shopSystems";
 import { responseStore, type ResponseStore } from "./responseStore";
@@ -67,6 +67,7 @@ export function publicCacheKey(request: Request): Request {
     key.searchParams.set("sort", normalizeShopSort(source.get("sort")));
     key.searchParams.set("onlyInStock", flag("onlyInStock") || flag("hasProducts") ? "1" : "0");
     for (const name of ["hasIntegrationCode", "hasDescription"]) key.searchParams.set(name, flag(name) ? "1" : "0");
+    key.searchParams.set("brands", normalizeShopBrands(source).join(","));
     if (source.has("page")) {
       key.searchParams.set("page", String(positiveInteger(source.get("page"), 1, 1_000_000)));
       key.searchParams.set("pageSize", String(positiveInteger(source.get("pageSize"), 36, 100)));

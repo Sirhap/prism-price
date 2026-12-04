@@ -104,6 +104,22 @@ const NON_PLAN_GROUPS = new Set(["Muse", "AI视频", "AI绘图", "AI音乐", "�
 /** 不存在套餐周期概念的品牌分组 */
 const NON_DURATION_GROUPS = new Set(["手机卡", "游戏商品", "生活优惠", "虚拟卡", "邮箱账号", "平台账号", "中转", "数字素材", "工具教程"]);
 
+/**
+ * 规范化店铺品牌多选值：兼容逗号分隔与数组，非法值丢弃，按目录顺序去重。
+ */
+function normalizeShopBrandList(values) {
+  const picked = new Set();
+  for (const raw of Array.isArray(values) ? values : [values]) {
+    for (const part of String(raw ?? "").split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed || trimmed.toLowerCase() === "all") continue;
+      const canonical = GROUP_CANONICAL_MAP.get(trimmed.toLowerCase());
+      if (canonical) picked.add(canonical);
+    }
+  }
+  return BRAND_GROUP_ORDER.filter((group) => picked.has(group));
+}
+
 /** 保留的商品筛选维度（已移除低覆盖/失真维度及“未标注”选项） */
 const FILTER_DIMENSIONS = [
   {
@@ -557,6 +573,8 @@ const state = {
   shopSort: "default",
   shopOnlyInStock: false,
   shopHasIntegrationCode: false,
+  shopBrands: [],
+  shopBrandFacets: {},
   shopSystemLabels: {},
   shopSystemFacets: {},
   shopTotal: 0,
@@ -601,6 +619,12 @@ const els = {
   activeFilters: document.querySelector("#activeFilters"),
   shopControlsWrap: document.querySelector("#shopControlsWrap"),
   shopSystemSelect: document.querySelector("#shopSystemSelect"),
+  shopBrandPicker: document.querySelector("#shopBrandPicker"),
+  shopBrandTrigger: document.querySelector("#shopBrandTrigger"),
+  shopBrandTriggerText: document.querySelector("#shopBrandTriggerText"),
+  shopBrandMenu: document.querySelector("#shopBrandMenu"),
+  shopBrandOptions: document.querySelector("#shopBrandOptions"),
+  shopBrandClearBtn: document.querySelector("#shopBrandClearBtn"),
   shopSortSelect: document.querySelector("#shopSortSelect"),
   shopOnlyInStockInput: document.querySelector("#shopOnlyInStockInput"),
   shopHasIntegrationCodeInput: document.querySelector("#shopHasIntegrationCodeInput"),
@@ -1247,6 +1271,7 @@ function readStateFromUrl() {
   const isFlagOn = (key) => ["1", "true", "yes"].includes((params.get(key) || "").trim().toLowerCase());
   state.shopOnlyInStock = isFlagOn("onlyInStock") || isFlagOn("hasProducts");
   state.shopHasIntegrationCode = isFlagOn("hasIntegrationCode");
+  state.shopBrands = normalizeShopBrandList([...params.getAll("brands"), ...params.getAll("brand")]);
 
   const clearedByContext = enforceProductContextConstraints();
   const discardedParams = [];
@@ -1302,6 +1327,10 @@ function syncDocumentTitle() {
   if (state.q && state.q.trim()) parts.push(state.q.trim());
   if (state.mode === "shop") {
     if (state.shopHasIntegrationCode) parts.push(L("支持店铺对接码", "Integration Code"));
+    if (state.shopBrands.length) {
+      const names = state.shopBrands.slice(0, 3).map(formatGroupLabel).join("、");
+      parts.push(state.shopBrands.length > 3 ? `${names} +${state.shopBrands.length - 3}` : names);
+    }
     if (state.shopSystemType && state.shopSystemType !== "all") {
       parts.push(formatShopSystemLabel(state.shopSystemLabels[state.shopSystemType] || state.shopSystemType, state.shopSystemType));
     }
@@ -1333,6 +1362,7 @@ function syncStateToUrl() {
     if (state.shopSort !== "default") params.set("sort", state.shopSort);
     if (state.shopOnlyInStock) params.set("onlyInStock", "1");
     if (state.shopHasIntegrationCode) params.set("hasIntegrationCode", "1");
+    if (state.shopBrands.length) params.set("brands", state.shopBrands.join(","));
   } else {
     if (state.q.trim()) params.set("q", state.q.trim());
     if (state.group !== "all") params.set("group", state.group);
@@ -1402,6 +1432,7 @@ function syncControlsFromState() {
 
   els.shopOnlyInStockInput.checked = state.shopOnlyInStock;
   syncShopSystemSelection();
+  renderShopBrandOptions();
   if (els.shopHasIntegrationCodeInput) els.shopHasIntegrationCodeInput.checked = state.shopHasIntegrationCode;
   if (els.shopSortSelect) els.shopSortSelect.value = state.shopSort;
 
@@ -1410,6 +1441,7 @@ function syncControlsFromState() {
     state.shopSort !== "default" ||
     state.shopOnlyInStock ||
     state.shopHasIntegrationCode ||
+    state.shopBrands.length > 0 ||
     Boolean(state.q.trim());
   els.shopResetFiltersBtn.hidden = !hasShopFilters;
 
@@ -1466,6 +1498,7 @@ function switchMode(mode) {
   if (!isProduct) {
     els.moreFiltersPanel.hidden = true;
     renderShopSystemControls();
+    renderShopBrandOptions();
     syncControlsFromState();
   } else {
     renderFilterControls();
@@ -1934,6 +1967,7 @@ async function fetchShops(append = false, options = {}) {
   if (state.shopSort !== "default") params.set("sort", state.shopSort);
   if (state.shopOnlyInStock) params.set("onlyInStock", "1");
   if (state.shopHasIntegrationCode) params.set("hasIntegrationCode", "1");
+  if (state.shopBrands.length) params.set("brands", state.shopBrands.join(","));
   if (state.q.trim()) {
     params.set("q", state.q.trim());
   }
@@ -1957,6 +1991,8 @@ async function fetchShops(append = false, options = {}) {
     state.shopSort = SHOP_SORT_OPTIONS.has(data.appliedSort) ? data.appliedSort : "default";
     state.shopOnlyInStock = Boolean(data.appliedOnlyInStock);
     state.shopHasIntegrationCode = Boolean(data.appliedHasIntegrationCode);
+    state.shopBrands = normalizeShopBrandList(Array.isArray(data.appliedBrands) ? data.appliedBrands : state.shopBrands);
+    state.shopBrandFacets = data.facets?.brands || {};
 
     if (requestedSystemType !== "all" && state.shopSystemType === "all") {
       setFilterNotice(
@@ -1988,6 +2024,7 @@ async function fetchShops(append = false, options = {}) {
     }
 
     renderShopSystemControls();
+    renderShopBrandOptions();
     syncControlsFromState();
     syncStateToUrl();
     state.shopPage = data.page || 1;
@@ -2253,6 +2290,9 @@ function renderActiveFilters() {
     }
     if (state.shopHasIntegrationCode) {
       tags.push(["shopHasIntegrationCode", L("仅看有对接码", "With integration code")]);
+    }
+    for (const brand of state.shopBrands) {
+      tags.push([`shopBrand:${brand}`, L(`品牌：${formatGroupLabel(brand)}`, `Brand: ${formatGroupLabel(brand)}`)]);
     }
   } else {
     if (state.group !== "all") {
@@ -2679,6 +2719,71 @@ function renderShopSystemControls() {
 function syncShopSystemSelection() {
   els.shopSystemSelect.value = state.shopSystemType;
   els.shopSystemSelect.classList.toggle("is-selected", state.shopSystemType !== "all");
+}
+
+/**
+ * 渲染店铺品牌多选面板：只列出有店铺的品牌（保留已选项），并原地同步勾选与计数，避免重建打断键盘焦点。
+ */
+function renderShopBrandOptions() {
+  if (!els.shopBrandOptions) return;
+  const selected = new Set(state.shopBrands);
+  const facets = state.shopBrandFacets || {};
+  const hasFacets = Object.keys(facets).length > 0;
+  const groups = BRAND_GROUP_ORDER.filter(
+    (group) => selected.has(group) || !hasFacets || Number(facets[group] || 0) > 0,
+  );
+  const signature = groups.join("\u0000");
+  if (els.shopBrandOptions.dataset.signature !== signature) {
+    els.shopBrandOptions.dataset.signature = signature;
+    els.shopBrandOptions.innerHTML = groups
+      .map(
+        (group) => `<label class="multi-picker-option">
+          <input type="checkbox" value="${escapeHtml(group)}" />
+          <span class="multi-picker-option-label">${escapeHtml(formatGroupLabel(group))}</span>
+          <small>0</small>
+        </label>`,
+      )
+      .join("");
+  }
+  for (const input of els.shopBrandOptions.querySelectorAll('input[type="checkbox"]')) {
+    const checked = selected.has(input.value);
+    input.checked = checked;
+    const option = input.closest(".multi-picker-option");
+    option?.classList.toggle("is-checked", checked);
+    const countEl = option?.querySelector("small");
+    if (countEl) countEl.textContent = String(Number(facets[input.value] || 0));
+  }
+  syncShopBrandSelection();
+}
+
+function syncShopBrandSelection() {
+  if (!els.shopBrandTriggerText) return;
+  const count = state.shopBrands.length;
+  els.shopBrandTriggerText.textContent =
+    count === 0
+      ? L("全部品牌", "All brands")
+      : count === 1
+        ? formatGroupLabel(state.shopBrands[0])
+        : L(`已选 ${count} 个品牌`, `${count} brands`);
+  els.shopBrandTrigger?.classList.toggle("is-selected", count > 0);
+  if (els.shopBrandClearBtn) els.shopBrandClearBtn.hidden = count === 0;
+}
+
+function setShopBrandMenuOpen(open) {
+  if (!els.shopBrandMenu || !els.shopBrandTrigger) return;
+  els.shopBrandMenu.hidden = !open;
+  els.shopBrandTrigger.setAttribute("aria-expanded", String(open));
+  els.shopBrandPicker?.classList.toggle("is-open", open);
+}
+
+function applyShopBrands(nextBrands) {
+  const normalized = normalizeShopBrandList(nextBrands);
+  if (normalized.join("\u0000") === state.shopBrands.join("\u0000")) return;
+  state.shopBrands = normalized;
+  setFilterNotice("");
+  syncControlsFromState();
+  syncStateToUrl();
+  fetchShops(false);
 }
 
 function renderMainCategoryBadges(mainCategories, productCount, maxCount = 5) {
@@ -3184,6 +3289,8 @@ function resetShopFilters() {
   state.shopSort = "default";
   state.shopOnlyInStock = false;
   state.shopHasIntegrationCode = false;
+  state.shopBrands = [];
+  setShopBrandMenuOpen(false);
   setFilterNotice("");
   syncControlsFromState();
   syncStateToUrl();
@@ -3307,6 +3414,9 @@ function bindEvents() {
       state.shopSort = "default";
     } else if (key === "shopSystemType") {
       state.shopSystemType = "all";
+    } else if (key.startsWith("shopBrand:")) {
+      const brand = key.slice("shopBrand:".length);
+      state.shopBrands = state.shopBrands.filter((item) => item !== brand);
     } else if (key === "hideRecentOutOfStock" || key === "hideLastSyncOutOfStock") {
       state[key] = false;
     } else if (key === "customPrice") {
@@ -3356,6 +3466,38 @@ function bindEvents() {
 
 
   els.shopResetFiltersBtn.addEventListener("click", resetShopFilters);
+
+  els.shopBrandTrigger?.addEventListener("click", () => {
+    setShopBrandMenuOpen(els.shopBrandMenu.hidden);
+  });
+
+  els.shopBrandOptions?.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!input || input.type !== "checkbox") return;
+    const picked = Array.from(els.shopBrandOptions.querySelectorAll('input[type="checkbox"]:checked'), (item) => item.value);
+    applyShopBrands(picked);
+  });
+
+  els.shopBrandClearBtn?.addEventListener("click", () => applyShopBrands([]));
+
+  document.addEventListener("pointerdown", (event) => {
+    if (!els.shopBrandPicker || els.shopBrandMenu.hidden) return;
+    if (!els.shopBrandPicker.contains(event.target)) setShopBrandMenuOpen(false);
+  });
+
+  els.shopBrandPicker?.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || els.shopBrandMenu.hidden) return;
+    event.preventDefault();
+    setShopBrandMenuOpen(false);
+    els.shopBrandTrigger?.focus({ preventScroll: true });
+  });
+
+  els.shopBrandTrigger?.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    setShopBrandMenuOpen(true);
+    els.shopBrandOptions?.querySelector('input[type="checkbox"]:checked, input[type="checkbox"]')?.focus({ preventScroll: true });
+  });
 
   els.sortSelect.addEventListener("change", () => {
     state.sort = SORT_OPTIONS.has(els.sortSelect.value) ? els.sortSelect.value : "relevance";
@@ -3947,6 +4089,7 @@ window.addEventListener("prism:langchange", () => {
   syncControlsFromState();
   if (state.mode === "shop") {
     renderShopSystemControls();
+    renderShopBrandOptions();
     if (state.shopsData.length > 0 || !els.shopEmpty.hidden) renderShops(false);
   } else {
     renderFilterControls();

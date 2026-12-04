@@ -162,6 +162,25 @@ export function normalizeProductGroup(raw: string | null): string {
 }
 
 /**
+ * 规范化店铺列表的品牌多选参数（兼容 brands / brand、逗号分隔与重复参数）；
+ * 非法值直接丢弃，输出按 PRODUCT_GROUPS 顺序去重，空数组表示不筛选。
+ */
+export function normalizeShopBrands(params: URLSearchParams): string[] {
+  const picked = new Set<string>();
+  for (const key of ["brands", "brand"]) {
+    for (const raw of params.getAll(key)) {
+      for (const part of raw.split(",")) {
+        const trimmed = part.trim();
+        if (!trimmed || trimmed.toLowerCase() === "all") continue;
+        const canonical = GROUP_CANONICAL_MAP.get(trimmed.toLowerCase());
+        if (canonical) picked.add(canonical);
+      }
+    }
+  }
+  return PRODUCT_GROUPS.filter((group) => picked.has(group));
+}
+
+/**
  * 统一解析、兼容旧别名并按上下文联动清理商品筛选参数，避免出现失效或矛盾组合。
  */
 export function normalizeProductQuery(params: URLSearchParams): NormalizedProductQuery {

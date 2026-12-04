@@ -288,6 +288,29 @@
                     <option value="all" data-i18n="home.shopAllSystems">全部系统</option>
                   </select>
                 </div>
+                <div class="filter-field shop-brand-field">
+                  <span id="shopBrandLabel" data-i18n="home.shopBrandLabel">主营品牌</span>
+                  <div id="shopBrandPicker" class="multi-picker">
+                    <button
+                      id="shopBrandTrigger"
+                      class="multi-picker-button"
+                      type="button"
+                      aria-haspopup="true"
+                      aria-expanded="false"
+                      aria-controls="shopBrandMenu"
+                      aria-labelledby="shopBrandLabel shopBrandTriggerText"
+                    >
+                      <span id="shopBrandTriggerText" class="multi-picker-text">全部品牌</span>
+                    </button>
+                    <div id="shopBrandMenu" class="multi-picker-menu" role="group" aria-labelledby="shopBrandLabel" hidden>
+                      <div class="multi-picker-head">
+                        <span class="multi-picker-hint" data-i18n="home.shopBrandHint">可多选，命中任一品牌即展示</span>
+                        <button id="shopBrandClearBtn" class="multi-picker-clear" type="button" data-i18n="home.shopBrandClear">清空</button>
+                      </div>
+                      <div id="shopBrandOptions" class="multi-picker-options"></div>
+                    </div>
+                  </div>
+                </div>
                 <label class="shop-stock-filter" for="shopOnlyInStockInput">
                   <input id="shopOnlyInStockInput" type="checkbox" />
                   <span data-i18n="home.shopOnlyInStock">仅看有收录商品</span>

@@ -32,12 +32,13 @@ import {
   buildProductRelevanceOrder,
   containsMatch,
   normalizeProductQuery,
+  normalizeShopBrands,
   normalizeShopSort,
   positiveInteger,
   searchTerms,
   type ShopSortOption,
 } from "./search";
-import { type AdapterType, type ShopRecord } from "../types";
+import { PRODUCT_GROUPS, type AdapterType, type ShopRecord } from "../types";
 import {
   computeStaleDays,
   deleteShopById,
@@ -781,6 +782,7 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
   const onlyInStock = isTruthyFlag(url.searchParams.get("onlyInStock")) || isTruthyFlag(url.searchParams.get("hasProducts"));
   const hasIntegrationCode = isTruthyFlag(url.searchParams.get("hasIntegrationCode"));
   const hasDescription = isTruthyFlag(url.searchParams.get("hasDescription"));
+  const shopBrands = normalizeShopBrands(url.searchParams);
   const shopSort: ShopSortOption = "default";
   let ranking: Map<string, {rank:number; favoriteCount:number; manualRank:number|null; manualRecommended:boolean}> | null = null;
   let rankingRevision = 0;
@@ -833,9 +835,14 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
   // 非法 systemType 不再抛出 HTTP 400 死锁，统一规范回退为 "all"
   const rawSystemType = (url.searchParams.get("systemType") || "all").trim();
   const systemType = rawSystemType.toLowerCase() === "all" ? undefined : normalizeShopSystem(rawSystemType);
-  const allConditions = [...baseConditions, ...(systemType ? ["effective_system_type = ?"] : [])];
+  // 品牌多选：与卡片展示的主营类别同源（product_summary_json），只读 shops 行，不扫 offers。
+  const summaryEntriesSql = "json_each(CASE WHEN json_valid(product_summary_json) THEN product_summary_json ELSE '[]' END)";
+  const brandCondition = shopBrands.length
+    ? `EXISTS (SELECT 1 FROM ${summaryEntriesSql} AS summary WHERE json_extract(summary.value, '$.group') IN (SELECT value FROM json_each(?)) AND CAST(json_extract(summary.value, '$.count') AS INTEGER) > 0)`
+    : null;
+  const allConditions = [...baseConditions, ...(systemType ? ["effective_system_type = ?"] : []), ...(brandCondition ? [brandCondition] : [])];
   const whereSql = allConditions.length ? `WHERE ${allConditions.join(" AND ")}` : "";
-  const whereParams = [...baseParams, ...(systemType ? [systemType] : [])];
+  const whereParams = [...baseParams, ...(systemType ? [systemType] : []), ...(brandCondition ? [JSON.stringify(shopBrands)] : [])];
 
   const facetRows = await cachedQuery(url, `shop-facets:${version}:${JSON.stringify([terms, onlyInStock, hasDescription, hasIntegrationCode])}`, async () => {
     const { results } = await env.DB.prepare(`SELECT effective_system_type AS system_type, COUNT(*) AS cnt FROM ${shopSource} ${baseWhereSql} GROUP BY effective_system_type`)
@@ -844,6 +851,21 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
   });
   const systemFacets: Record<string, number> = Object.fromEntries(Object.keys(SHOP_SYSTEMS).map((key) => [key, 0]));
   for (const row of facetRows || []) systemFacets[row.system_type] = Number(row.cnt);
+  // 品牌 facets 只受基础条件影响（不含品牌自身），便于下拉展示各品牌可选店铺数。
+  const brandFacetRows = await cachedQuery(url, `shop-brand-facets:${version}:${JSON.stringify([terms, onlyInStock, hasDescription, hasIntegrationCode])}`, async () => {
+    const { results } = await env.DB.prepare(
+      `SELECT json_extract(summary.value, '$.group') AS brand, COUNT(DISTINCT s.id) AS cnt
+       FROM (SELECT * FROM ${shopSource} ${baseWhereSql}) AS s
+       CROSS JOIN json_each(CASE WHEN json_valid(s.product_summary_json) THEN s.product_summary_json ELSE '[]' END) AS summary
+       WHERE CAST(json_extract(summary.value, '$.count') AS INTEGER) > 0
+       GROUP BY brand`,
+    ).bind(...baseParams).all<{ brand: string; cnt: number }>();
+    return results || [];
+  }, 60);
+  const brandFacets: Record<string, number> = Object.fromEntries(PRODUCT_GROUPS.map((group) => [group, 0]));
+  for (const row of brandFacetRows) {
+    if (row.brand in brandFacets) brandFacets[row.brand] = Number(row.cnt);
+  }
   const systemMetadata = {
     systemTypes: SHOP_SYSTEMS,
     appliedSystemType: systemType || "all",
@@ -851,10 +873,12 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
     appliedHasIntegrationCode: hasIntegrationCode,
     appliedHasDescription: hasDescription,
     appliedSort: shopSort,
+    appliedBrands: shopBrands,
+    brandGroups: [...PRODUCT_GROUPS],
     systemTypePersistence: caps.systemType,
     descriptionPersistence: caps.description,
     createdAtPersistence: caps.createdAt,
-    facets: { systemTypes: systemFacets },
+    facets: { systemTypes: systemFacets, brands: brandFacets },
   };
   const orderSqlMap: Record<ShopSortOption, string> = {
     default: "ORDER BY sync_supported DESC, product_count DESC, stale_days ASC, updated_at DESC, id ASC",
@@ -866,10 +890,17 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
 
   if (hasPageParam) {
     const offset = (page - 1) * pageSize;
-    const matchedTotal = systemType ? systemFacets[systemType] : Object.values(systemFacets).reduce((sum, count) => sum + count, 0);
+    const facetTotal = systemType ? systemFacets[systemType] : Object.values(systemFacets).reduce((sum, count) => sum + count, 0);
+    // 品牌筛选不在 systemFacets 口径内，需单独计数以保证分页总数准确。
+    const matchedTotal = brandCondition
+      ? Number(await cachedQuery(url, `shop-brand-total:${version}:${JSON.stringify([terms, onlyInStock, hasDescription, hasIntegrationCode, systemType, shopBrands])}`, async () => {
+          const row = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM ${shopSource} ${whereSql}`).bind(...whereParams).first<{ cnt: number }>();
+          return Number(row?.cnt ?? 0);
+        }, 60))
+      : facetTotal;
     const readShopPage = async (): Promise<{ results: ShopRecord[] }> => {
       if (offset >= matchedTotal) return { results: [] };
-      const ordered = await cachedQuery(url, `shop-order:${version}:${rankingRevision}:${JSON.stringify([terms, onlyInStock, hasDescription, hasIntegrationCode, systemType, shopSort])}:${Math.floor(Date.now()/60000)}`, async () => {
+      const ordered = await cachedQuery(url, `shop-order:${version}:${rankingRevision}:${JSON.stringify([terms, onlyInStock, hasDescription, hasIntegrationCode, systemType, shopBrands, shopSort])}:${Math.floor(Date.now()/60000)}`, async () => {
         const { results } = await env.DB.prepare(`SELECT id FROM ${shopSource} ${whereSql} ${orderSql}`)
           .bind(...whereParams).all<{ id: string }>();
         return results.map((row) => row.id).sort((a,b) => (ranking?.get(a)?.rank ?? 1e9) - (ranking?.get(b)?.rank ?? 1e9));

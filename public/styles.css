@@ -207,6 +207,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 11px;
+  min-width: 0;
   text-decoration: none;
   color: var(--text);
 }
@@ -228,6 +229,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-width: 0;
 }
 
 .wordmark-title-row {
@@ -261,6 +263,9 @@ body {
   font-size: 11.5px;
   color: var(--text-muted);
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .masthead-actions {
@@ -268,6 +273,18 @@ body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* 桌面端：操作区保持单行且不被压缩，赞助条与副标题负责让出空间 */
+@media (min-width: 761px) {
+  .masthead-actions {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+
+  .masthead-actions > :is(.nav-pill, .masthead-cta) {
+    flex-shrink: 0;
+  }
 }
 
 .nav-pill {
@@ -357,6 +374,20 @@ html[data-theme="dark"] .icon-moon {
   transform: translateY(-1px);
   filter: brightness(1.06);
   box-shadow: 0 10px 22px var(--accent-glow);
+}
+
+/* 中等宽度：单行放不下时整条顶栏换行（赞助条独占一行），避免操作区在胶囊内折行或被裁切 */
+@media (max-width: 1024px) {
+  .masthead {
+    flex-wrap: wrap;
+    border-radius: 22px;
+    row-gap: 8px;
+  }
+
+  .masthead .sponsor-strip {
+    order: 3;
+    flex: 1 1 100%;
+  }
 }
 
 /* ==========================================================================
@@ -1555,6 +1586,182 @@ html[data-theme="dark"] .metric-icon-cyan {
 .shop-system-field > :is(select, .select-picker) {
   flex: 1;
   min-width: 0;
+}
+
+/* 店铺品牌多选下拉 */
+.shop-controls .shop-brand-field {
+  flex-direction: row;
+  align-items: center;
+  min-width: min(100%, 196px);
+}
+
+.multi-picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.multi-picker-button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 34px 8px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236366f1' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.multi-picker-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.multi-picker-button:hover {
+  border-color: var(--accent-border);
+}
+
+.multi-picker-button:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.multi-picker-button.is-selected {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.multi-picker-menu {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 5px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(340px, calc(100vh - 120px));
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-md);
+}
+
+.multi-picker-menu[hidden] {
+  display: none;
+}
+
+.multi-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 6px;
+}
+
+.multi-picker-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.multi-picker-clear {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.multi-picker-clear:hover {
+  background: var(--accent-soft);
+}
+
+.multi-picker-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 2px 4px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.multi-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 6px;
+  border-radius: var(--radius-xs);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.multi-picker-option:hover {
+  background: var(--surface-subtle);
+}
+
+.multi-picker-option.is-checked {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.multi-picker-option input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.multi-picker-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.multi-picker-option small {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* 窄屏：品牌下拉占满整行，菜单与控件等宽，避免横向溢出 */
+@media (max-width: 760px) {
+  .shop-controls .shop-brand-field {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .multi-picker-menu {
+    width: 100%;
+    max-height: min(300px, calc(100vh - 160px));
+  }
 }
 
 :is(.shop-stock-filter, .product-stock-filter) {
