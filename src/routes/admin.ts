@@ -4,6 +4,7 @@ import { hideTelegramContacts } from '../collector/shopPresentation';
 import { getShopColumnCapabilities, SHOP_SYSTEMS, shopReadSource } from '../collector/shopSystems';
 import { isCrawlerAgent, normalizeCrawlerIp, readCrawlerAccess, setCrawlerBlock } from './crawlerAccess';
 import { handleSponsorAdmin } from './sponsors';
+import { handleAdminAiRequest } from './ai';
 const storeTypes = ['ldxp','catfk','16688','acg-faka','dujiaoka','other','unknown'] as const;
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const encoder = new TextEncoder();
@@ -653,6 +654,7 @@ export async function handleAdminRoute(req: Request, env: Env): Promise<Response
   }
   if (!await authenticated(req,db)) return json({error:'请先登录'},401);
   if (path === '/api/control/sponsors' || path.startsWith('/api/control/sponsors/')) return handleSponsorAdmin(req, db);
+  if (path === '/api/control/ai' && req.method === 'POST') return handleAdminAiRequest(req, env);
   if (path === '/api/control/session' && req.method === 'GET') return json({ok:true});
   if (path === '/api/control/crawler-block' && req.method === 'POST') {
     let data: Record<string, unknown>;

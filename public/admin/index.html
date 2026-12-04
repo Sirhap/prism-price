@@ -7,8 +7,8 @@
   <title>管理后台 · 棱镜比价</title>
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/admin/admin.286650feaee6.css">
-  <script type="module" src="/admin/admin.c540e2b837aa.js"></script>
+  <link rel="stylesheet" href="/admin/admin.2cf6c9553611.css">
+  <script type="module" src="/admin/admin.c5f44031f135.js"></script>
 </head>
 <body>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
@@ -465,5 +465,23 @@
     </div>
   </main>
 </div>
+
+<div id="adminAi" class="admin-ai">
+  <button id="adminAiToggle" class="admin-ai-toggle" type="button" aria-expanded="false" aria-label="AI 助手" title="AI 助手">
+    <span class="admin-ai-toggle-icon" aria-hidden="true">✦</span>
+  </button>
+  <section id="adminAiPanel" class="admin-ai-panel" aria-label="AI 助手面板" hidden>
+    <header class="admin-ai-head">
+      <div class="admin-ai-title"><strong>AI 助手</strong><small>模型直连 · 不限速</small></div>
+      <button id="adminAiClose" class="admin-ai-close" type="button" aria-label="关闭">×</button>
+    </header>
+    <div id="adminAiMessages" class="admin-ai-messages" aria-live="polite"></div>
+    <form id="adminAiForm" class="admin-ai-form">
+      <input id="adminAiInput" type="text" autocomplete="off" placeholder="运营数据、店铺、报价或任意问题…">
+      <button class="btn btn-primary" type="submit">发送</button>
+    </form>
+  </section>
+</div>
+
 </body>
 </html>

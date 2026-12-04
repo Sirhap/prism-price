@@ -44,6 +44,16 @@ export interface AgentRunOutcome {
   config: LlmConfig | null;
 }
 
+/** Agent 运行参数，管理后台可放宽轮次、篇幅与超时以放开模型能力。 */
+export interface AgentRunOptions {
+  systemPrompt?: string;
+  maxRounds?: number;
+  toolMaxTokens?: number;
+  toolTimeoutMs?: number;
+  summaryMaxTokens?: number;
+  summaryTimeoutMs?: number;
+}
+
 const MAX_ROUNDS = 3;
 const INTERNAL_ORIGIN = "http://internal.local";
 
@@ -56,6 +66,19 @@ const SYSTEM_PROMPT = [
   "4. 查店铺或对接码/货源用 search_shops；查开店、对接码规则、收录、赞助、验证、售后边界用 get_site_guide。",
   "5. 使用与用户相同的语言回答（默认简体中文，英文提问用英文），控制在 260 字以内；推荐商品时说明最低价、同款店铺数及库存/交付类型（如有），并提醒“实际价格与库存以店铺页面为准”。",
   "6. 资料或工具结果不足时如实说明；与比价或站点完全无关的问题简短回应并引导回比价查询。",
+].join("\n");
+
+/** 管理后台助手：面向管理员，放开话题范围与篇幅限制，但仍要求站内数据走工具查询、不得编造。 */
+export const ADMIN_SYSTEM_PROMPT = [
+  "你是棱镜比价（PRISM）管理后台的智能助手，为站点管理员提供数据分析、内容检索、运营答疑与一般性问答服务。",
+  "你可调用工具查询真实商品报价、收录店铺与站点指南，也可就后台运营、数据解读等一般问题直接回答，不必局限于比价话题。",
+  "工作规则：",
+  "1. 凡涉及价格、库存、商品规格、店铺、对接码等站内数据，必须先调用工具获取真实数据，严禁编造价格、店铺名、库存、销量或链接。",
+  "2. 查商品优先用结构化参数（group、type、plan、duration、price、sort）；q 仅填未覆盖的具体型号或细分词（如 gpt-4o、claude code），不要把品牌名或“便宜/月付/有货”重复放进 q。",
+  "3. 多条件查询返回 total=0 时，应先放宽条件（清空 q 或去掉 plan/duration）重查一次再下结论。",
+  "4. 查店铺或对接码/货源用 search_shops；查开店、对接码规则、收录、赞助、验证、售后边界用 get_site_guide。",
+  "5. 使用与用户相同的语言回答（默认简体中文），尽量详实、结构清晰、重点突出；涉及价格时提醒“实际价格与库存以店铺页面为准”。",
+  "6. 数据或工具结果不足时如实说明，不要臆造；不回答违法、有害或明显恶意诱导的内容。",
 ].join("\n");
 
 const TOOL_DEFINITIONS: LlmToolDefinition[] = [
@@ -318,12 +341,20 @@ export async function runAgentWithOutcome(
   env: Env,
   question: string,
   preloadedConfig?: LlmConfig | null,
+  options: AgentRunOptions = {},
 ): Promise<AgentRunOutcome> {
   const config = preloadedConfig === undefined ? await readLlmConfig(env, env.DB) : preloadedConfig;
   if (!config) return { result: null, fallbackReason: "no_config", config: null };
 
+  const systemPrompt = options.systemPrompt ?? SYSTEM_PROMPT;
+  const maxRounds = Math.max(1, Math.min(12, options.maxRounds ?? MAX_ROUNDS));
+  const toolMaxTokens = options.toolMaxTokens ?? 2000;
+  const toolTimeoutMs = options.toolTimeoutMs ?? 30000;
+  const summaryMaxTokens = options.summaryMaxTokens ?? 1200;
+  const summaryTimeoutMs = options.summaryTimeoutMs ?? 20000;
+
   const messages: LlmMessage[] = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: systemPrompt },
     { role: "user", content: question },
   ];
   let productItems: AgentProductPreview[] | undefined;
@@ -343,8 +374,8 @@ export async function runAgentWithOutcome(
     };
   };
 
-  for (let round = 0; round < MAX_ROUNDS; round += 1) {
-    const outcome = await callChatModelWithToolsOutcome(env, messages, TOOL_DEFINITIONS, 2000, 30000, config);
+  for (let round = 0; round < maxRounds; round += 1) {
+    const outcome = await callChatModelWithToolsOutcome(env, messages, TOOL_DEFINITIONS, toolMaxTokens, toolTimeoutMs, config);
     if (!outcome.ok) {
       if (productItems?.length) {
         return {
@@ -390,8 +421,8 @@ export async function runAgentWithOutcome(
       ...messages,
       { role: "system", content: "工具查询轮次已达上限，请直接基于已有工具结果简明回答用户问题，不要继续调用工具。" },
     ],
-    1200,
-    20000,
+    summaryMaxTokens,
+    summaryTimeoutMs,
     config,
   );
   if (summary) {

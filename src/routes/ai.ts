@@ -1,4 +1,4 @@
-import { runAgentWithOutcome, type AgentProductPreview } from "../ai/agent";
+import { ADMIN_SYSTEM_PROMPT, runAgentWithOutcome, type AgentProductPreview } from "../ai/agent";
 import { classifyIntent, describeFilters, EMPTY_FILTERS, type AiIntent, type IntentFilters } from "../ai/intent";
 import { matchKnowledge, QUICK_QUESTIONS, type KnowledgeSnippet } from "../ai/knowledge";
 import { callChatModel, getLlmConfigFingerprint, readLlmConfig, type LlmConfig, type LlmMessage } from "../ai/llm";
@@ -335,6 +335,58 @@ export async function handleAiRequest(request: Request, env: Env): Promise<Respo
     await writeCache(env, cacheKey, payload, cacheTtlMs);
   }
   return jsonResponse(payload);
+}
+
+/**
+ * POST /api/control/ai：管理后台 AI 助手（在 admin.ts 完成登录校验后调用）。
+ * 不限速、不缓存，放开话题范围、轮次、篇幅与超时，尽可能发挥模型能力。
+ */
+export async function handleAdminAiRequest(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") {
+    return jsonResponse({ error: "Method Not Allowed" }, 405);
+  }
+
+  let body: { question?: unknown } | null = null;
+  try {
+    body = await request.json() as { question?: unknown };
+  } catch {
+    return jsonResponse({ error: "请求体必须是 JSON" }, 400);
+  }
+
+  const question = typeof body?.question === "string" ? body.question.trim() : "";
+  if (!question) return jsonResponse({ error: "请输入问题" }, 400);
+  if (question.length > 4000) return jsonResponse({ error: "问题请控制在 4000 个字符以内" }, 400);
+
+  const config = await readLlmConfig(env, env.DB);
+  if (!config) {
+    return jsonResponse({ error: "尚未配置 AI 模型，请先在「系统设置 → AI 助手模型」填写接口地址、模型名称与 API Key。" }, 503);
+  }
+
+  const outcome = await runAgentWithOutcome(env, question, config, {
+    systemPrompt: ADMIN_SYSTEM_PROMPT,
+    maxRounds: 8,
+    toolMaxTokens: 4096,
+    toolTimeoutMs: 60000,
+    summaryMaxTokens: 2048,
+    summaryTimeoutMs: 45000,
+  });
+
+  if (!outcome.result) {
+    const message = outcome.fallbackReason === "unsupported_tools"
+      ? "当前模型不支持工具调用，无法完成站内检索。可在系统设置中更换支持 Function Calling 的模型。"
+      : "模型调用失败，请稍后再试。";
+    return jsonResponse({ error: message }, 502);
+  }
+
+  const agent = outcome.result;
+  return jsonResponse({
+    message: agent.message,
+    items: agent.items,
+    total: agent.total,
+    apiUrl: agent.apiUrl,
+    sources: agent.sources,
+    meta: { source: "model", cached: false },
+  });
 }
 
 export { EMPTY_FILTERS };

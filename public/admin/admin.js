@@ -1217,3 +1217,134 @@ $('#syncResume').addEventListener('click',()=>runSync('resume'));
 $('#syncRetryFailed').addEventListener('click',()=>runSync('retry'));
 $('#syncStop').addEventListener('click',()=>{syncPaused=true; message('正在暂停当前店铺');});
 renderSync();
+
+// —— 管理后台 AI 助手：直连 /api/control/ai，不限速、放开模型能力 ——
+(() => {
+  const root = $('#adminAi');
+  if (!root) return;
+  const toggle = $('#adminAiToggle');
+  const panel = $('#adminAiPanel');
+  const closeBtn = $('#adminAiClose');
+  const form = $('#adminAiForm');
+  const input = $('#adminAiInput');
+  const messages = $('#adminAiMessages');
+  let busy = false;
+
+  const openPanel = () => { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); input.focus(); };
+  const closePanel = () => { panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
+  const scrollDown = () => { messages.scrollTop = messages.scrollHeight; };
+  const bubble = (role) => { const el = document.createElement('div'); el.className = `admin-ai-bubble admin-ai-${role}`; messages.appendChild(el); scrollDown(); return el; };
+  const safeInternalUrl = (raw) => (typeof raw === 'string' && raw.startsWith('/')) ? raw : null;
+
+  function renderPayload(data) {
+    const box = bubble('bot');
+    const text = document.createElement('div');
+    text.className = 'admin-ai-text';
+    text.textContent = String(data.message || '');
+    box.appendChild(text);
+
+    const items = Array.isArray(data.items) ? data.items.slice(0, 6) : [];
+    if (items.length) {
+      const list = document.createElement('div');
+      list.className = 'admin-ai-items';
+      for (const item of items) {
+        const row = document.createElement('div');
+        row.className = 'admin-ai-item';
+        const name = document.createElement('span');
+        name.textContent = String(item.name || '');
+        const price = document.createElement('strong');
+        const value = Number(item.minPrice);
+        price.textContent = Number.isFinite(value) ? `¥${Number.isInteger(value) ? value : value.toFixed(2)}` : '';
+        row.append(name, price);
+        if (item.shopName) {
+          const meta = document.createElement('small');
+          meta.textContent = `最低：${item.shopName} · ${Number(item.shopCount || 0)} 家同款`;
+          row.appendChild(meta);
+        }
+        list.appendChild(row);
+      }
+      box.appendChild(list);
+    }
+
+    const sources = Array.isArray(data.sources) ? data.sources : [];
+    if (sources.length) {
+      const wrap = document.createElement('div');
+      wrap.className = 'admin-ai-sources';
+      sources.forEach((source, index) => {
+        const url = safeInternalUrl(source?.url);
+        if (!url) return;
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = String(source.title || url);
+        wrap.appendChild(link);
+        if (index < sources.length - 1) wrap.appendChild(document.createTextNode(' · '));
+      });
+      if (wrap.childElementCount) box.appendChild(wrap);
+    }
+
+    const apiUrl = safeInternalUrl(data.apiUrl);
+    if (apiUrl) {
+      const link = document.createElement('a');
+      link.className = 'admin-ai-action';
+      link.href = apiUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = '查看完整数据结果 ↗';
+      box.appendChild(link);
+    }
+    scrollDown();
+  }
+
+  async function send(raw) {
+    const question = String(raw || '').trim();
+    if (!question || busy) return;
+    busy = true;
+
+    const userBubble = bubble('user');
+    userBubble.textContent = question;
+    const loading = bubble('bot');
+    loading.classList.add('admin-ai-loading');
+    loading.textContent = '正在思考，可能需要较长时间…';
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    try {
+      const response = await fetch('/api/control/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question }),
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      const payload = await response.json().catch(() => null);
+      loading.remove();
+      if (!response.ok || !payload) {
+        const errBubble = bubble('bot');
+        errBubble.textContent = payload?.error || '请求失败，请稍后再试。';
+        return;
+      }
+      renderPayload(payload);
+    } catch {
+      loading.remove();
+      const errBubble = bubble('bot');
+      errBubble.textContent = '请求超时或网络异常，请稍后再试。';
+    } finally {
+      clearTimeout(timer);
+      busy = false;
+    }
+  }
+
+  toggle.addEventListener('click', () => { if (panel.hidden) openPanel(); else closePanel(); });
+  closeBtn.addEventListener('click', closePanel);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const question = input.value;
+    input.value = '';
+    send(question);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !panel.hidden) { closePanel(); toggle.focus(); }
+  });
+})();
