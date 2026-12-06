@@ -53,7 +53,7 @@ import { persistShopSnapshot } from "../collector/etl/hashAndDiff";
 import { createProductDetailBudget } from "../collector/etl/productDetails";
 import { offerLastSyncedAt, readOfferObservations } from "../collector/etl/offerSyncTimes";
 import { resolveProductStockFilter, stockCatalogWindowStart, STOCK_CATALOG_WINDOW_SECONDS } from "./productStockFilter";
-import { MAX_SNAPSHOT_ITEMS } from "../shared/syncLimits.mjs";
+import { MAX_BATCH_ITEMS, MAX_SNAPSHOT_ITEMS } from "../shared/syncLimits.mjs";
 import { ldxpShopKey } from "../shared/missingOffers.mjs";
 import { MARKET16688_HOST, MARKET16688_HOSTS, MARKET16688_MISSING_LIMIT, isMarket16688OfferKey, market16688ShopKey, normalizeMarket16688Url } from "../shared/market16688.mjs";
 import { hasStockObservations, stockWarning, stockWarningDay } from "../collector/etl/stockObservations";
@@ -1443,9 +1443,9 @@ async function handlePostIngest(request: Request, env: Env): Promise<Response> {
     };
   });
 
-  if (rawEntries.length > 1 && batchItemsTotal > 1500) {
+  if (rawEntries.length > 1 && batchItemsTotal > MAX_BATCH_ITEMS) {
     return Response.json(
-      { error: "单次合并推送商品总数超过 1500 条，请将超大店铺单独分批推送" },
+      { error: `单次合并推送商品总数超过 ${MAX_BATCH_ITEMS} 条，请将超大店铺单独分批推送` },
       { status: 400 },
     );
   }
