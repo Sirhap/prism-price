@@ -185,7 +185,14 @@ it("按报价最近一次实际同步筛选，重算商品组、价格、分面�
   expect(homepage).toEqual(await products(homepageQuery));
   expect(homepage.items.find(item => item.id === key)?.minPrice).toBe(18);
 
-  vi.setSystemTime(now + 30_000);
+  // 跨过推荐缓存时间窗后，非首页分支的店铺排名分会计入排序表达式并引用 offers_preview_json。
+  vi.setSystemTime(now + 65_000);
+  const recommendedQuery = `${filter}&group=Gemini&pageSize=6`;
+  const recommended = await products(recommendedQuery, cachedEndpoint);
+  expect(recommended.total).toBeGreaterThan(0);
+  expect(recommended.items).toHaveLength(2);
+
+  vi.setSystemTime(now + 95_000);
   const nextWindow = await products(homepageQuery, cachedEndpoint);
   expect(nextWindow).toEqual(await products(homepageQuery));
   const returned = nextWindow.items.find(item => item.id === key);

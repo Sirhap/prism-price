@@ -21,30 +21,67 @@ export interface ProductStatBucket {
   keys: string[];
 }
 
+interface AggregatedProductRow {
+  brand_group: string;
+  attr_sms: string;
+  attr_type: string;
+  attr_plan: string;
+  attr_duration: string;
+  min_price: number;
+  groups: number;
+  offers: number;
+  keys_json: string;
+}
+
 interface ProductScopeRow extends Omit<ProductStatBucket, "groups" | "offers" | "keys"> {
   offer_count: number;
   group_key: string;
 }
 
-const PRODUCT_SCOPE_COLUMNS = `brand_group, (${TYPE_SQL_EXPR}) AS normalized_type,
-  (${PLAN_SQL_EXPR}) AS normalized_plan, attr_duration, min_price, offer_count, group_key`;
+// The aggregate scope stays minimal so GROUP BY can use the covering facet index.
+const AGGREGATE_SCOPE_COLUMNS = `brand_group, attr_sms, attr_type, attr_plan,
+  attr_duration, min_price, offer_count, group_key`;
 
-/** 一次紧凑投影扫描，内存合并规格/精确价格桶，避免 SQLite 临时排序表再计一次读取。 */
+// The ordered stock scope also carries search-scoring and recommendation columns used by orderSql.
+const ORDERED_SCOPE_COLUMNS = `brand_group, display_name, shop_category, lead_shop_name,
+  (${TYPE_SQL_EXPR}) AS normalized_type,
+  (${PLAN_SQL_EXPR}) AS normalized_plan,
+  attr_duration, min_price, offer_count, shop_count, updated_at, offers_preview_json, group_key`;
+
+// Grouping by raw columns avoids a temporary B-tree; JS merges the few equivalent raw
+// buckets (cdk/recharge, business/team, sms-service) into the public facet buckets.
+const BUCKET_AGGREGATE = `SELECT brand_group, attr_sms, attr_type, attr_plan, attr_duration, min_price,
+  COUNT(*) AS groups, COALESCE(SUM(offer_count), 0) AS offers,
+  json_group_array(group_key) AS keys_json
+  FROM scope
+  GROUP BY brand_group, attr_sms, attr_type, attr_plan, attr_duration, min_price`;
+
+function productScopeSql(
+  source: string, searchWhere: string, stockGroupsSql?: string, columns = AGGREGATE_SCOPE_COLUMNS,
+): string {
+  const prefix = stockGroupsSql ? `${stockGroupsSql},` : "WITH";
+  return `${prefix} scope AS (
+    SELECT ${columns} FROM ${source} ${searchWhere}
+  )`;
+}
+
+/** 在 SQLite 端按规格/精确价格聚合，避免把全部分组行拉进 JS 后再合并。 */
 export async function loadProductBuckets(
   db: D1Database, searchWhere: string, params: Array<string | number>, stockFilter?: { groupsSql: string; params: string[] },
 ): Promise<ProductStatBucket[]> {
-  const { results } = await db.prepare(`${stockFilter?.groupsSql ?? ""} SELECT ${PRODUCT_SCOPE_COLUMNS}
-    FROM ${stockFilter ? "stock_filtered_groups" : "product_groups"} ${searchWhere}`)
-    .bind(...(stockFilter?.params ?? []), ...params).all<ProductScopeRow>();
-  return toProductBuckets(results);
+  const source = stockFilter ? "stock_filtered_groups" : "product_groups";
+  const { results } = await db.prepare(`${productScopeSql(source, searchWhere, stockFilter?.groupsSql)} ${BUCKET_AGGREGATE}`)
+    .bind(...(stockFilter?.params ?? []), ...params).all<AggregatedProductRow>();
+  return fromAggregatedRows(results);
 }
 
-/** Reuse one stock-adjusted scan for both facet counts and pagination order. */
+/** 库存路径一次扫描同时产出分面桶和有序主键，保持原有读取预算。 */
 export async function loadStockProductCatalog(
   db: D1Database, stockGroupsSql: string, searchWhere: string, orderSql: string, params: Array<string | number>,
 ): Promise<{ buckets: ProductStatBucket[]; orderedKeys: string[] }> {
-  const { results } = await db.prepare(`${stockGroupsSql} SELECT ${PRODUCT_SCOPE_COLUMNS}
-    FROM stock_filtered_groups ${searchWhere} ${orderSql}`).bind(...params).all<ProductScopeRow>();
+  const { results } = await db.prepare(`${productScopeSql("stock_filtered_groups", searchWhere, stockGroupsSql, ORDERED_SCOPE_COLUMNS)}
+    SELECT group_key, brand_group, normalized_type, normalized_plan, attr_duration, min_price, offer_count
+    FROM scope ${orderSql}`).bind(...params).all<ProductScopeRow>();
   return { buckets: toProductBuckets(results), orderedKeys: results.map(row => row.group_key) };
 }
 
@@ -109,6 +146,37 @@ export async function loadHomepageStockCatalog(
       prices: readCounts(4, true),
     },
   };
+}
+
+function fromAggregatedRows(results: AggregatedProductRow[]): ProductStatBucket[] {
+  const buckets = new Map<string, ProductStatBucket>();
+  for (const row of results ?? []) {
+    const normalizedType = row.attr_sms === "service"
+      ? "sms-service"
+      : row.attr_type === "cdk" ? "recharge" : row.attr_type;
+    const normalizedPlan = row.attr_plan === "business"
+      ? "team"
+      : PRODUCT_PLAN_SET.has(row.attr_plan) ? row.attr_plan : "";
+    const key = JSON.stringify([row.brand_group, normalizedType, normalizedPlan, row.attr_duration, Number(row.min_price)]);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        brand_group: row.brand_group,
+        normalized_type: normalizedType,
+        normalized_plan: normalizedPlan,
+        attr_duration: row.attr_duration,
+        min_price: Number(row.min_price),
+        groups: 0,
+        offers: 0,
+        keys: [],
+      };
+      buckets.set(key, bucket);
+    }
+    bucket.groups += Number(row.groups);
+    bucket.offers += Number(row.offers);
+    bucket.keys.push(...(JSON.parse(String(row.keys_json ?? "[]")) as string[]));
+  }
+  return [...buckets.values()];
 }
 
 function toProductBuckets(results: ProductScopeRow[]): ProductStatBucket[] {
