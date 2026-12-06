@@ -54,7 +54,7 @@ export const KNOWLEDGE_SNIPPETS: readonly KnowledgeSnippet[] = [
     url: "/about/",
     keywords: ["赞助", "推广", "投放", "授权码", "PRISM", "广告", "sponsor", "advertising"],
     answer:
-      "赞助位分顶部轮播和 4 个固定位。需要先获取以 PRISM- 开头的授权码，每个授权码仅可使用一次；在「赞助推广」里选择投放方式、填写标题和可选跳转链接，上传 JPG/PNG/WebP 图片（最大 5 MB，按 4:3 裁剪）后提交，审批通过才开始展示并计算有效期。",
+      "赞助位分顶部轮播和 4 个固定位。需要先获取以 PRISM- 开头的授权码，每个授权码仅可使用一次；在「赞助推广」里选择投放方式、填写标题和可选跳转链接。固定位需要上传 JPG/PNG/WebP 图片（最大 5 MB，可按 4:3 裁剪），顶部轮播无需图片。提交后审批通过才开始展示并计算有效期。",
   },
   {
     id: "shop-systems",

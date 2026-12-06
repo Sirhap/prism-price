@@ -118,7 +118,7 @@ body {
   font-size: 14px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
   position: relative;
 }
 
@@ -1177,7 +1177,7 @@ html[data-theme="dark"] .metric-icon-cyan {
   }
 
   .workspace-grid:has(> .sponsor-rail:not([hidden])) {
-    --sponsor-width: clamp(112px, 9vw, 124px);
+    --sponsor-width: clamp(156px, 12vw, 180px);
     grid-template-columns: minmax(200px, 16%) minmax(0, 1fr) var(--sponsor-width);
     gap: 16px;
   }
@@ -3377,16 +3377,17 @@ html[data-theme="dark"] .toast-item {
     padding: 8px 10px 88px;
   }
 
-  /* 移动端顶栏取消吸顶以让出首屏空间，并稳健拆成工具行 + 双主按钮行 */
+  /* 移动端只固定赞助公告，导航随页面滚动。 */
   .masthead {
-    position: static;
+    position: relative;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px 6px;
     border-radius: 16px;
     padding: 7px 8px;
-    margin-bottom: 8px;
+    margin: 0 0 8px;
+    box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
   }
 
   .wordmark {
@@ -3435,11 +3436,13 @@ html[data-theme="dark"] .toast-item {
     padding: 5px 7px;
   }
 
-  .masthead .sponsor-strip {
-    order: 0;
-    flex: 1 1 100%;
+  .layout > .sponsor-strip {
+    position: sticky;
+    top: 0;
+    z-index: 40;
     min-height: 32px;
-    margin-bottom: 2px;
+    margin-bottom: 8px;
+    box-shadow: var(--shadow-sm);
   }
 
   .masthead-break {

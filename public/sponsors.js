@@ -10,6 +10,16 @@
   const stripTitle = document.querySelector('#sponsorStripTitle');
   const stripCount = document.querySelector('#sponsorStripCount');
   const stripSteps = [...document.querySelectorAll('#sponsorStrip [data-sponsor-step]')];
+  const masthead = document.querySelector('.masthead');
+  const stripHome = document.createComment('sponsor strip home');
+  strip.before(stripHome);
+  const mobile = matchMedia('(max-width: 760px)');
+  const positionStrip = () => {
+    if (mobile.matches) masthead.before(strip);
+    else stripHome.after(strip);
+  };
+  positionStrip();
+  mobile.addEventListener('change', positionStrip);
   const fixedLayout = document.querySelector('.sponsor-fixed-layout');
   const fixedSlots = [...document.querySelectorAll('[data-sponsor-placement]')];
   const wide = matchMedia('(min-width: 1200px)');
@@ -22,15 +32,15 @@
   const openCrop = document.querySelector('#sponsorOpenCrop');
   const restoreOriginal = document.querySelector('#sponsorRestoreOriginal');
   const placementControls = [...form.querySelectorAll('[name="placementType"]')];
+  const imageField = document.querySelector('#sponsorImageField');
+  const cardRequests = new WeakMap();
   const maxImageSize = 5 * 1024 * 1024;
   let ads = [];
   let stripIndex = 0;
   let expiryTimer;
   let stripTimer;
   let stripHovered = false;
-  let fixedTimer;
   let fixedOrder = [];
-  let fixedHovered = false;
   let requestVersion = 0;
   let enabled = false;
   let imageUrl;
@@ -57,38 +67,36 @@
     const image = card.querySelector('img');
     const caption = card.querySelector('figcaption');
     let link = caption.querySelector('a');
+    const version = (cardRequests.get(card) || 0) + 1;
+    cardRequests.set(card, version);
     if (!ad) {
       image.removeAttribute('src');
       link?.removeAttribute('href');
       return;
     }
     const url = '/api/sponsors/image/' + encodeURIComponent(ad.id);
-    if (image.getAttribute('src') !== url) image.setAttribute('src', url);
-    if (!link) {
-      link = document.createElement('a');
-      link.target = '_blank';
-      link.rel = 'sponsored noopener noreferrer';
-      caption.append(link);
-    }
-    const href = safeUrl(ad.linkUrl);
-    if (href) link.href = href;
-    else link.removeAttribute('href');
-    link.textContent = ad.title;
-    caption.title = ad.title;
-  }
-
-  function scheduleFixedRotation() {
-    if (fixedTimer || reducedMotion.matches || fixedHovered || fixedLayout.matches(':focus-within') || document.hidden || !wide.matches || fixedOrder.length < 2) return;
-    fixedTimer = setTimeout(() => {
-      fixedTimer = undefined;
-      fixedOrder.push(fixedOrder.shift());
-      render();
-    }, 18_000 + Math.random() * 24_000);
-  }
-
-  function stopFixedRotation() {
-    clearTimeout(fixedTimer);
-    fixedTimer = undefined;
+    const commit = () => {
+      if (!link) {
+        link = document.createElement('a');
+        link.target = '_blank';
+        link.rel = 'sponsored noopener noreferrer';
+        caption.append(link);
+      }
+      const href = safeUrl(ad.linkUrl);
+      if (href) link.href = href;
+      else link.removeAttribute('href');
+      link.textContent = ad.title;
+      caption.title = ad.title;
+    };
+    if (image.getAttribute('src') === url) { commit(); return; }
+    const nextImage = image.cloneNode(false);
+    nextImage.loading = 'eager';
+    nextImage.src = url;
+    nextImage.decode().then(() => {
+      if (cardRequests.get(card) !== version) return;
+      image.replaceWith(nextImage);
+      commit();
+    }).catch(() => {});
   }
 
   /** 顶部公告式轮播条：替代右侧轮播位，依次展示 placement=carousel 的广告。 */
@@ -141,7 +149,12 @@
     const available = fixedSlots.filter(slot => occupied.has(slot.dataset.sponsorPlacement));
     fixedOrder = fixedOrder.filter(id => adsById.has(id));
     const queued = new Set(fixedOrder);
-    for (const ad of fixedAds) if (!queued.has(ad.id)) fixedOrder.push(ad.id);
+    const newcomers = fixedAds.filter(ad => !queued.has(ad.id)).map(ad => ad.id);
+    for (let i = newcomers.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [newcomers[i], newcomers[j]] = [newcomers[j], newcomers[i]];
+    }
+    fixedOrder.push(...newcomers);
     for (const slot of fixedSlots) {
       const ad = adsById.get(fixedOrder[available.indexOf(slot)]);
       slot.hidden = !ad;
@@ -149,9 +162,6 @@
     }
     fixedLayout.hidden = available.length === 0;
     rail.hidden = !enabled || !wide.matches || fixedLayout.hidden;
-    if (fixedLayout.hidden) fixedHovered = false;
-    if (fixedOrder.length < 2) stopFixedRotation();
-    else scheduleFixedRotation();
     if (!ads.length) return;
     const nextExpiry = ads.reduce((earliest, ad) => Math.min(earliest, ad.expiresAt), Infinity);
     expiryTimer = setTimeout(render, Math.min(nextExpiry - now + 50, 2_147_483_647));
@@ -208,6 +218,13 @@
     for (const radio of placementControls) radio.disabled = false;
   }
 
+  function updatePlacement() {
+    const fixed = form.elements.placementType.value === 'fixed';
+    imageField.hidden = !fixed;
+    form.elements.image.required = fixed;
+    preview.hidden = !fixed || !imageUrl;
+  }
+
   function clearPreview() {
     if (imageUrl) URL.revokeObjectURL(imageUrl);
     imageUrl = undefined;
@@ -248,6 +265,7 @@
   for (const entry of entries) entry.addEventListener('click', () => { if (enabled) dialog.showModal(); });
   form.querySelector('[data-sponsor-close]').addEventListener('click', () => dialog.close());
   form.elements.code.addEventListener('input', () => { resetPlacement(); show(''); });
+  for (const radio of placementControls) radio.addEventListener('change', updatePlacement);
   form.elements.image.addEventListener('change', () => {
     clearPreview();
     show('');
@@ -291,11 +309,7 @@
     strip.addEventListener('focusin', pause);
     strip.addEventListener('focusout', () => setTimeout(resume, 0));
   }
-  fixedLayout.addEventListener('mouseenter', () => { fixedHovered = true; stopFixedRotation(); });
-  fixedLayout.addEventListener('mouseleave', () => { fixedHovered = false; scheduleFixedRotation(); });
-  fixedLayout.addEventListener('focusin', stopFixedRotation);
-  fixedLayout.addEventListener('focusout', () => setTimeout(scheduleFixedRotation, 0));
-  reducedMotion.addEventListener('change', () => { stopFixedRotation(); clearTimeout(stripTimer); renderStrip(); scheduleStripRotation(); render(); });
+  reducedMotion.addEventListener('change', () => { clearTimeout(stripTimer); renderStrip(); scheduleStripRotation(); render(); });
   window.addEventListener('prism:langchange', () => { render(); updatePreview(); });
   check.addEventListener('click', () => {
     if (!form.elements.code.reportValidity()) return;
@@ -313,6 +327,7 @@
             radio.disabled = !radio.checked;
           }
         }
+        updatePlacement();
         const unit = data.unit === 'days' ? wording('天', ' days') : wording('个月', ' months');
         show(wording(`未使用 · ${placement} · 审批通过后有效 ${data.duration} ${unit}`, `Unused · ${placement} · valid for ${data.duration}${unit} after approval`));
         return;
@@ -332,14 +347,16 @@
     if (publish.disabled) return;
     run(async () => {
       const file = form.elements.image.files[0];
-      if (!file || file.size > maxImageSize) throw new Error(wording('请选择不超过 5 MB 的图片', 'Choose an image up to 5 MB'));
       const payload = new FormData();
       for (const name of ['code', 'title', 'placementType']) payload.set(name, form.elements[name].value);
       if (linkInput) payload.set('linkUrl', linkInput.value.trim());
-      if (!imageReady || !await imageReady || file !== form.elements.image.files[0]) {
-        throw new Error(wording('请先选择可预览的图片', 'Choose a valid image first'));
+      if (form.elements.placementType.value === 'fixed') {
+        if (!file || file.size > maxImageSize) throw new Error(wording('请选择不超过 5 MB 的图片', 'Choose an image up to 5 MB'));
+        if (!imageReady || !await imageReady || file !== form.elements.image.files[0]) {
+          throw new Error(wording('请先选择可预览的图片', 'Choose a valid image first'));
+        }
+        payload.set('image', croppedFile || file);
       }
-      payload.set('image', croppedFile || file);
       const data = await request('redeem', payload);
       form.elements.title.value = '';
       if (linkInput) linkInput.value = '';
@@ -357,7 +374,7 @@
   });
   const refreshIfVisible = () => {
     if (!document.hidden) void refresh();
-    else { stopFixedRotation(); clearTimeout(stripTimer); }
+    else clearTimeout(stripTimer);
   };
   wide.addEventListener('change', refreshIfVisible);
   document.addEventListener('visibilitychange', refreshIfVisible);

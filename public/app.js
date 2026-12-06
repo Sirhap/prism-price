@@ -764,9 +764,9 @@ function formatStockObservation(stockBand) {
   return labels[stockBand] || L("库存未记录", "Stock not recorded");
 }
 
-function renderOfferObservation(offer, lowest = false) {
+function renderOfferObservation(offer, showSync = true) {
   return `<div class="offer-observation">
-    ${renderSyncTime(offer?.lastSyncedAt, lowest ? L("最低价报价上传同步", "Lowest offer synced") : L("上传同步时间", "Uploaded and synced"))}
+    ${showSync ? renderSyncTime(offer?.lastSyncedAt, L("上传同步时间", "Uploaded and synced")) : ""}
     <span class="offer-stock-reference"><strong>${escapeHtml(formatStockObservation(offer?.stockBand))}</strong></span>
   </div>`;
 }
@@ -2494,10 +2494,6 @@ function renderProductRow(item) {
   const expanded = state.expandedGroupKeys.has(item.id);
   const isFaved = isProductFavorited(item.id);
   const isCompared = isProductCompared(item.id);
-  const rangeNote =
-    item.minPrice !== item.maxPrice
-      ? `<small>${escapeHtml(L("均", "Med"))} ${formatPrice(item.medianPrice)} ~ ${formatPrice(item.maxPrice)}</small>`
-      : "";
   const spreadDiff = Number(item.maxPrice) - Number(item.minPrice);
   const savePill =
     item.offerCount > 1 && Number.isFinite(spreadDiff) && spreadDiff >= 1
@@ -2561,12 +2557,11 @@ function renderProductRow(item) {
         <div class="price-ticket">
           <div class="price-col">
             ${formatPrice(item.minPrice)}
-            ${rangeNote}
             ${savePill}
           </div>
           <div class="lead-shop-col">
             ${item.shopName ? `<span class="offer-hint" title="${escapeHtml(L("最低报价店铺", "Lowest price store"))}">${escapeHtml(L("领衔：", "Best: "))}${escapeHtml(item.shopName)}</span>` : ""}
-            ${renderOfferObservation(item.offers?.[0], item.offerCount > 1)}
+            ${renderOfferObservation(item.offers?.[0], false)}
           </div>
         </div>
       </div>

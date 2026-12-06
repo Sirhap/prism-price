@@ -841,7 +841,7 @@ function openSponsorRecord(code, enabled, edit) {
   sponsorEditForm.hidden = true;
   $('#sponsorRecordDetails').hidden = false;
   $('#sponsorRecordEdit').hidden = code.redeemedAt == null;
-  showSponsorImage(code.redeemedAt == null ? '' : sponsorImagePath(code.id));
+  showSponsorImage(code.redeemedAt == null || !code.hasImage ? '' : sponsorImagePath(code.id));
   sponsorDialog.showModal();
   if (edit) showSponsorEditor();
 }
@@ -862,10 +862,10 @@ sponsorEditForm.elements.image.addEventListener('change', event => {
     event.target.value = '';
     sponsorEditError.textContent = '图片最大支持 5 MB，请重新选择。';
     sponsorEditError.hidden = false;
-    showSponsorImage(sponsorImagePath(selectedSponsor.id));
+    showSponsorImage(selectedSponsor.hasImage ? sponsorImagePath(selectedSponsor.id) : '');
     return;
   }
-  showSponsorImage(file ? URL.createObjectURL(file) : sponsorImagePath(selectedSponsor.id));
+  showSponsorImage(file ? URL.createObjectURL(file) : selectedSponsor.hasImage ? sponsorImagePath(selectedSponsor.id) : '');
 });
 sponsorEditForm.addEventListener('submit', async event => {
   event.preventDefault();

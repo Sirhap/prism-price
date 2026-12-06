@@ -27,7 +27,7 @@ const statusSql = `CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
 const metadata = `id, code_hint AS codeHint, duration, unit, created_at AS createdAt,
   redeemed_at AS redeemedAt, reviewed_at AS reviewedAt, expires_at AS expiresAt, revoked_at AS revokedAt,
   title, link_url AS linkUrl, placement,
-  placement_choice AS placementChoice`;
+  placement_choice AS placementChoice, (image_type IS NOT NULL) AS hasImage`;
 type Unit = 'days' | 'months';
 const statuses = ['unused', 'pending', 'rejected', 'active', 'expired', 'revoked'] as const;
 type SponsorStatus = typeof statuses[number];
@@ -223,10 +223,10 @@ export async function handleSponsorPublic(request: Request, db: D1Database): Pro
   const candidates = mayChoose ? requestedType === 'fixed' ? fixedPlacements : ['carousel'] : [row.placement];
   const text = validateSponsorText(data.title, data.linkUrl);
   if ('error' in text) return failure(text.error);
-  const imageData = await readSponsorImage(data.image);
-  if ('error' in imageData) return failure(imageData.error);
+  const imageData = data.image == null && candidates[0] === 'carousel' ? null : await readSponsorImage(data.image);
+  if (imageData && 'error' in imageData) return failure(imageData.error);
   const submittedAt = Date.now();
-  const imageKey = crypto.randomUUID();
+  const imageKey = imageData ? crypto.randomUUID() : null;
   // Make the automatic decision in the same write that reserves a carousel position.
   const update = db.prepare(`WITH selected AS MATERIALIZED (
     SELECT candidate.value AS placement, candidate.key AS priority, COUNT(ad.id) AS occupied
@@ -246,9 +246,9 @@ export async function handleSponsorPublic(request: Request, db: D1Database): Pro
     expires_at = CASE WHEN (SELECT approved FROM decision) THEN ? END
     WHERE id = ? AND redeemed_at IS NULL AND revoked_at IS NULL AND ${sponsorsEnabledSql}
     RETURNING placement, review_status AS reviewStatus, expires_at AS expiresAt`)
-    .bind(JSON.stringify(candidates), submittedAt, submittedAt, capacities.carousel, text.title, text.linkUrl, imageData.type, imageKey,
+    .bind(JSON.stringify(candidates), submittedAt, submittedAt, capacities.carousel, text.title, text.linkUrl, imageData?.type ?? null, imageKey,
       submittedAt, submittedAt, sponsorExpiry(submittedAt, row.duration, row.unit), row.id);
-  const parts = insertImageParts(db, row.id, imageKey, imageData.bytes);
+  const parts = imageData && imageKey ? insertImageParts(db, row.id, imageKey, imageData.bytes) : [];
   const [saved] = await db.batch<{ placement: Placement; reviewStatus: 'approved' | 'pending'; expiresAt: number | null }>([update, ...parts]);
   const submission = saved.results[0];
   if (submission) return json({ status: submission.reviewStatus === 'approved' ? 'active' : 'pending',

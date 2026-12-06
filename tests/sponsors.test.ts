@@ -51,6 +51,29 @@ async function approveCode(code: string) {
   return record!;
 }
 
+it('顶部投稿无需图片，固定赞助位仍须提供图片', async () => {
+  const generated = await post(admin, { action: 'create', quantity: 2, duration: 1, unit: 'days', placement: 'choose' }, cookie);
+  const { codes } = await generated.json<{ codes: string[] }>();
+  const submitWithoutImage = (code: string, placementType: string) => {
+    const form = new FormData();
+    form.set('code', code);
+    form.set('title', '文字推广');
+    form.set('placementType', placementType);
+    return post('/api/sponsors/redeem', form);
+  };
+  expect((await submitWithoutImage(codes[0], 'fixed')).status).toBe(400);
+  const result = await submitWithoutImage(codes[0], 'carousel');
+  expect(result.status).toBe(201);
+  expect(await result.json()).toMatchObject({ placement: 'carousel', status: 'pending' });
+  const record = await approveCode(codes[0]);
+  expect((await SELF.fetch(origin + '/api/sponsors/image/' + record.id)).status).toBe(404);
+  for (const code of codes) {
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+    const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+    await env.DB.prepare('DELETE FROM sponsor_ads WHERE code_hash = ?').bind(hex).run();
+  }
+});
+
 it('生成与管理仅限已登录管理员，拒绝越界数量及跨站提交', async () => {
   const batch = { action: 'create', quantity: 2, duration: 1, unit: 'months' };
   expect((await post(admin, batch)).status).toBe(401);

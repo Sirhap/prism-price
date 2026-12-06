@@ -33,6 +33,35 @@ describe("共用标签和地址规范化", () => {
       expect(resolveIntegrationCodes({ shop_url: url })).toEqual({ codes: [], source: "none" });
     }
   });
+  it("识别简繁混排与同义标签", () => {
+    expect(extractIntegrationCodes('球音AI【源头货源】代理对接碼：QYAI')).toEqual(["QYAI"]);
+    expect(extractIntegrationCodes('代理码zu0c61c8')).toEqual(["zu0c61c8"]);
+    expect(extractIntegrationCodes('同行代理欢迎对接，货源码：CJBBT')).toEqual(["CJBBT"]);
+    expect(extractIntegrationCodes('有量可开代理，量大直接私聊。分销口令 exx7u1fa')).toEqual(["exx7u1fa"]);
+    expect(extractIntegrationCodes('📌对接吗:HCL2026 🐧Q：1918519085')).toEqual(["HCL2026"]);
+  });
+  it("允许 emoji 夹在标签与取值之间", () => {
+    expect(extractIntegrationCodes('AI小墨（对接🐴：XIAOMO）')).toEqual(["XIAOMO"]);
+    expect(extractIntegrationCodes('对接🐎：9sqwy0zc')).toEqual(["9sqwy0zc"]);
+    expect(extractIntegrationCodes('✅代理对接码（无广告）：')).toEqual([]);
+  });
+  it("无冒号的紧邻写法可识别，散文不误判", () => {
+    expect(extractIntegrationCodes('天工启物一手货源对接JAOSN999')).toEqual(["JAOSN999"]);
+    expect(extractIntegrationCodes('棱镜实惠店|对接 DC261022DYJ3HCQJ')).toEqual(["DC261022DYJ3HCQJ"]);
+    expect(extractIntegrationCodes('代理对接 336699')).toEqual(["336699"]);
+    expect(extractIntegrationCodes('对接9527')).toEqual(["9527"]);
+    expect(extractIntegrationCodes('m0v2ufi6 分销对接')).toEqual(["m0v2ufi6"]);
+    // 散文里的"对接"后跟普通词或说明文字都不构成码。
+    expect(extractIntegrationCodes('🤝 欢迎零售、各大发卡网/经销商对接 API 合作！')).toEqual([]);
+    expect(extractIntegrationCodes('欢迎散户和下游对接')).toEqual([]);
+    expect(extractIntegrationCodes('专注源头供应/对接')).toEqual([]);
+    expect(extractIntegrationCodes('对接码:')).toEqual([]);
+  });
+  it("别家平台的邀请码不计入本店公开码", () => {
+    const description = '注册链动小铺继承我所有商品无需囤货 对接0000001  手续费3%\n注册地址 https://pay.ldxp.cn/merchant/register?invite_token=0000001\n\n注册数卡寄售继承我所有商品无需囤货  对接001   BEP20 手续费0%\n注册地址https://shuka.cc/';
+    expect(resolveIntegrationCodes({ shop_name: 'AI小店', description, canonical_url: 'https://wzyp.cn/shop/0000001' }))
+      .toEqual({ codes: ["0000001"], source: "public" });
+  });
   it("36 组人工关系完整且地址无重复，公开标注始终优先", () => {
     expect(config.fallbacks).toHaveLength(36);
     expect(new Set(config.fallbacks.map((entry) => normalizeIntegrationShopUrl(entry.shopUrl))).size).toBe(36);

@@ -33,10 +33,10 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=sponsor-rail-fit" />
-    <script src="/i18n.js?v=sponsor-strip" defer></script>
+    <link rel="stylesheet" href="/styles.css?v=mobile-sticky-sponsor" />
+    <script src="/i18n.js?v=fixed-sponsors-static" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
-    <script src="/app.js?v=kimi-category" defer></script>
+    <script src="/app.js?v=compact-product-card" defer></script>
   </head>
   <body>
     <!-- 极光与透视晶格背景层 -->
@@ -579,7 +579,7 @@
             <label><input type="radio" name="placementType" value="carousel" required><span data-i18n="home.sponsorCarouselChoice">顶部轮播</span></label>
             <label><input type="radio" name="placementType" value="fixed" required><span data-i18n="home.sponsorFixedChoice">固定赞助位</span></label>
           </div>
-          <small id="sponsorPlacementHint" data-i18n="home.sponsorPlacementHint">固定赞助内容会轮流展示。指定位置的授权码仅支持对应方式。</small>
+          <small id="sponsorPlacementHint" data-i18n="home.sponsorPlacementHint">固定赞助内容在打开页面时随机排列。指定位置的授权码仅支持对应方式。</small>
         </fieldset>
         <label><span data-i18n="home.sponsorAdTitle">赞助标题</span>
           <input name="title" required maxlength="80">
@@ -587,8 +587,8 @@
         <label><span data-i18n="home.sponsorLink">跳转链接（选填）</span>
           <input name="linkUrl" type="url" placeholder="https://example.com/" maxlength="2048" autocomplete="url" spellcheck="false">
         </label>
-        <label><span data-i18n="home.sponsorImage">赞助图片</span>
-          <input name="image" type="file" accept="image/jpeg,image/png,image/webp" required aria-describedby="sponsorImageHint">
+        <label id="sponsorImageField" hidden><span data-i18n="home.sponsorImage">赞助图片</span>
+          <input name="image" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="sponsorImageHint">
           <small id="sponsorImageHint" data-i18n="home.sponsorImageHint">JPG、PNG 或 WebP，最大 5 MB。选图后进入 4:3 裁剪预览，取消可保留原图。</small>
         </label>
         <fieldset id="sponsorPreview" class="sponsor-fieldset" hidden>
@@ -679,7 +679,7 @@
       </section>
     </div>
     <script src="/sponsor-crop.js?v=sponsor-4x3" defer></script>
-    <script src="/sponsors.js?v=sponsor-strip" defer></script>
+    <script src="/sponsors.js?v=mobile-sticky-sponsor" defer></script>
     <script src="/ai-assistant.js?v=ai-agent-opt" defer></script>
   </body>
 </html>
