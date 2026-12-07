@@ -33,7 +33,7 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=mobile-sticky-sponsor" />
+    <link rel="stylesheet" href="/styles.css?v=product-filter-layout" />
     <script src="/i18n.js?v=fixed-sponsors-static" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
     <script src="/app.js?v=compact-product-card" defer></script>
@@ -350,14 +350,14 @@
                         <input id="hideLastSyncOutOfStockInput" type="checkbox" aria-describedby="productStockFilterNote" />
                         <span data-i18n="home.hideLastSyncOutOfStock">隐藏上次同步缺货报价</span>
                       </label>
-                      <span id="productStockFilterNote" data-i18n="home.productStockFilterNote">打烊报价也按所选时间范围过滤。采集结果可能有误差，请以店铺为准。</span>
-                    </div>
-                    <div class="filter-actions">
-                      <button id="resetFiltersBtn" class="quick-chip quick-chip-reset" type="button" data-i18n="home.resetFilters" hidden>清空筛选</button>
-                      <details class="facet-help">
-                        <summary data-i18n="home.facetHelp">筛选说明</summary>
-                        <p data-i18n="home.facetHelpText">计数表示只更改该项后的商品组数。切换品牌或类型会清除不兼容的筛选。预设价格含下限、不含上限。</p>
-                      </details>
+                      <div class="filter-actions">
+                        <button id="resetFiltersBtn" class="quick-chip quick-chip-reset" type="button" data-i18n="home.resetFilters" hidden>清空筛选</button>
+                        <details class="facet-help">
+                          <summary data-i18n="home.facetHelp">筛选说明</summary>
+                          <p data-i18n="home.facetHelpText">计数表示只更改该项后的商品组数。切换品牌或类型会清除不兼容的筛选。预设价格含下限、不含上限。</p>
+                        </details>
+                      </div>
+                      <span class="product-stock-note" id="productStockFilterNote" data-i18n="home.productStockFilterNote">打烊报价也按所选时间范围过滤。采集结果可能有误差，请以店铺为准。</span>
                     </div>
                   </div>
                 </details>

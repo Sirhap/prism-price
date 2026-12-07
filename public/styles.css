@@ -1527,6 +1527,7 @@ html[data-theme="dark"] .metric-icon-cyan {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  margin-inline-start: auto;
 }
 
 .quick-chip {
@@ -1795,9 +1796,15 @@ html[data-theme="dark"] .metric-icon-cyan {
 
 .product-stock-option {
   display: flex;
+  flex: 0 0 100%;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.product-stock-note {
+  flex: 0 0 100%;
   font-size: 12px;
   color: var(--text-muted);
 }
