@@ -122,9 +122,9 @@ export async function loadProductBuckets(
 
 /** 库存路径一次扫描同时产出分面桶和有序主键，保持原有读取预算。 */
 export async function loadStockProductCatalog(
-  db: D1Database, stockGroupsSql: string, searchWhere: string, orderSql: string, params: Array<string | number>,
+  db: D1Database, stockGroupsSql: string, orderSql: string, params: Array<string | number>,
 ): Promise<StockProductCatalog> {
-  const { results } = await db.prepare(`${productScopeSql("stock_filtered_groups", searchWhere, stockGroupsSql, ORDERED_SCOPE_COLUMNS)}
+  const { results } = await db.prepare(`${productScopeSql("stock_filtered_groups", "", stockGroupsSql, ORDERED_SCOPE_COLUMNS)}
     SELECT group_key, brand_group, normalized_type, normalized_plan, attr_duration, min_price, offer_count
     FROM scope ${orderSql}`).bind(...params).all<ProductScopeRow>();
   return { buckets: toProductBuckets(results), orderedKeys: results.map(row => row.group_key) };

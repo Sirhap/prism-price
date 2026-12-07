@@ -152,6 +152,11 @@ it("按报价最近一次实际同步筛选，重算商品组、价格、分面�
   expect(await products(`${query}&${filter}&page=2`, cachedEndpoint)).toEqual(second);
   expect((await products(`q=stockfilter&maxPrice=17&${filter}`)).items.map(group => group.id)).toEqual([alternativeKey]);
   expect((await products(`q=stockfilter-boundary&${filter}`)).total).toBe(0);
+  expect((await products(`q=stockfilter-boundary&sort=price-asc&${filter}`, cachedEndpoint)).total).toBe(0);
+  const shopAndProductSearch = `q=stockfilter-available%20Ultra&sort=price-asc&${filter}`;
+  const shopMatch = await products(shopAndProductSearch, cachedEndpoint);
+  expect(shopMatch).toEqual(await products(shopAndProductSearch));
+  expect(shopMatch).toMatchObject({ total: 1, items: [{ id: key, minPrice: 18, offerCount: 3 }] });
 
   const expanded = `offerKey=${encodeURIComponent(key)}`;
   expect((await products(`${expanded}&${filter}`)).items[0].offers.map(offer => offer.id)).toEqual(retained);
@@ -189,8 +194,11 @@ it("按报价最近一次实际同步筛选，重算商品组、价格、分面�
   vi.setSystemTime(now + 65_000);
   const recommendedQuery = `${filter}&group=Gemini&pageSize=6`;
   const recommended = await products(recommendedQuery, cachedEndpoint);
+  expect(recommended).toEqual(await products(recommendedQuery));
   expect(recommended.total).toBeGreaterThan(0);
   expect(recommended.items).toHaveLength(2);
+  const recommendedSearch = `${recommendedQuery}&q=Gemini%20季卡`;
+  expect(await products(recommendedSearch, cachedEndpoint)).toEqual(await products(recommendedSearch));
 
   vi.setSystemTime(now + 95_000);
   const nextWindow = await products(homepageQuery, cachedEndpoint);
@@ -198,6 +206,39 @@ it("按报价最近一次实际同步筛选，重算商品组、价格、分面�
   const returned = nextWindow.items.find(item => item.id === key);
   expect(returned?.minPrice).toBe(2);
   expect(returned?.offers[0].id).toBe("stockfilter-boundary:boundary");
+});
+
+it("库存搜索的推荐排序只考虑前 12 个可见报价", async () => {
+  const now = date(25);
+  const ranked = "stock-rank-promoted";
+  const ordinary = "stock-rank-ordinary";
+  const quote = (period: string, key: string, stock: number, price: number) => ({
+    ...item(key, stock, price), rawName: `Codex Plus 排序回归测试 成品号 ${period}`,
+  });
+  await send(ordinary, [
+    quote("月卡", "month-zero", 0, 1), quote("季卡", "quarter-zero", 0, 1),
+    ...Array.from({ length: 11 }, (_, i) => quote("月卡", `month-${i}`, 1, 20 + i)),
+    ...Array.from({ length: 12 }, (_, i) => quote("季卡", `quarter-${i}`, 1, 10 + i)),
+  ], now);
+  await send(ranked, [quote("月卡", "month-ranked", 1, 40), quote("季卡", "quarter-ranked", 1, 40)], now);
+  await env.DB.prepare("INSERT INTO shop_rank_settings(shop_id, favorite_count) VALUES (?, 10)").bind(ranked).run();
+  const month = (await stockRow(`${ranked}:month-ranked`))!.group_key;
+  const quarter = (await stockRow(`${ranked}:quarter-ranked`))!.group_key;
+
+  const url = new URL("/api/products", "https://stock-rank-preview.example");
+  url.search = new URLSearchParams({ q: "排序回归测试", hideRecentOutOfStock: "1" }).toString();
+  const read = async () => {
+    const response = await handleApiRequest(new Request(url), env);
+    expect(response.status).toBe(200);
+    return response.json<{ items: Array<{ id: string; offers: Array<{ shopId: string }> }> }>();
+  };
+  const recommended = await read();
+  expect(recommended.items.map(group => group.id)).toEqual([month, quarter]);
+  expect(recommended.items[0].offers[11].shopId).toBe(ranked);
+  expect(recommended.items[1].offers).toHaveLength(12);
+  expect(recommended.items[1].offers.every(offer => offer.shopId === ordinary)).toBe(true);
+  url.searchParams.set("sort", "price-asc");
+  expect((await read()).items.map(group => group.id)).toEqual([quarter, month]);
 });
 
 it("同步展示保留隐藏数量的明确库存档位，未知库存不再被误认为充足", async () => {

@@ -52,7 +52,7 @@ import {
 import { persistShopSnapshot } from "../collector/etl/hashAndDiff";
 import { createProductDetailBudget } from "../collector/etl/productDetails";
 import { offerLastSyncedAt, readOfferObservations } from "../collector/etl/offerSyncTimes";
-import { resolveProductStockFilter, stockCatalogWindowStart, STOCK_CATALOG_WINDOW_SECONDS } from "./productStockFilter";
+import { resolveProductStockFilter, stockCatalogGroupsSql, stockCatalogWindowStart, STOCK_CATALOG_WINDOW_SECONDS } from "./productStockFilter";
 import { MAX_BATCH_ITEMS, MAX_SNAPSHOT_ITEMS } from "../shared/syncLimits.mjs";
 import { ldxpShopKey } from "../shared/missingOffers.mjs";
 import { MARKET16688_HOST, MARKET16688_HOSTS, MARKET16688_MISSING_LIMIT, isMarket16688OfferKey, market16688ShopKey, normalizeMarket16688Url } from "../shared/market16688.mjs";
@@ -371,8 +371,10 @@ export async function handleGetProducts(
     : undefined;
   const stockCatalog = !homepageCatalog && stockFilter && cacheStockCatalog
     ? await cachedProductStats(url, `stock-catalog:${JSON.stringify([version, stockAsOf, Boolean(hideLastSyncOutOfStock), q, sort, recommendationKey])}`, () =>
-      loadStockProductCatalog(env.DB, stockFilter.groupsSql, searchWhereSql, orderSql,
-        [...stockFilter.params, ...searchParams, ...orderParams]), STOCK_CATALOG_WINDOW_SECONDS, true)
+      loadStockProductCatalog(env.DB, stockCatalogGroupsSql(stockFilter.hiddenOffersSql, searchWhereSql, {
+        needsLeadShop: sort === "relevance" && searchParts.length > 0,
+        recommendsShops: topShops.length > 0,
+      }), orderSql, [...stockFilter.params, ...searchParams, ...orderParams]), STOCK_CATALOG_WINDOW_SECONDS, true)
     : undefined;
   const buckets = homepageCatalog ? [] : stockCatalog?.buckets ?? (stockFilter
     ? await loadProductBuckets(env.DB, searchWhereSql, searchParams, stockFilter)

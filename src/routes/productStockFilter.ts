@@ -89,10 +89,56 @@ export function stockHomepageGroupsSql(hiddenOffersSql: string, recommendsShops:
   )`;
 }
 
-/**
- * Reuse materialized groups except where a quote was filtered. Recompute those groups
- * before search, price filters and pagination including quotes beyond the stored preview.
- */
+/** Match product metadata and visible shop offers before recomputing the catalog's sort fields. */
+export function stockCatalogGroupsSql(
+  hiddenOffersSql: string, searchWhere: string, { needsLeadShop, recommendsShops }: {
+    needsLeadShop: boolean;
+    recommendsShops: boolean;
+  },
+): string {
+  // The search predicate uses stored product names/categories and visible shop offers.
+  // Lead-shop relevance is computed after filtering because the cheapest visible shop may change.
+  const candidates = searchWhere ? `candidate_groups AS MATERIALIZED (
+    SELECT group_key FROM product_groups ${searchWhere}
+  ),` : "";
+  const candidateFilter = searchWhere ? "WHERE group_key IN (SELECT group_key FROM candidate_groups)" : "";
+  const productSource = searchWhere
+    ? "candidate_groups k CROSS JOIN product_groups p ON p.group_key = k.group_key"
+    : "product_groups p";
+  const position = needsLeadShop || recommendsShops
+    ? ", ROW_NUMBER() OVER (PARTITION BY o.group_key ORDER BY o.price, o.id) AS position"
+    : "";
+  const leadShop = needsLeadShop ? ", MAX(s.shop_name) FILTER (WHERE o.position = 1) AS lead_shop_name" : "";
+  // The recommendation score reads only shop IDs from the first 12 visible offers.
+  const preview = recommendsShops ? `, json_group_array(json_object('shopId', o.shop_id)
+    ORDER BY o.position) FILTER (WHERE o.position <= 12) AS offers_preview_json` : "";
+  return `WITH hidden_offers AS MATERIALIZED (
+    ${hiddenOffersSql}
+  ), ${candidates} affected_groups AS MATERIALIZED (
+    SELECT DISTINCT group_key FROM hidden_offers ${candidateFilter}
+  ), available_offers AS (
+    SELECT o.group_key, o.shop_id, o.price${position}
+    FROM affected_groups a CROSS JOIN offers o ON o.group_key = a.group_key
+    WHERE o.id NOT IN (SELECT id FROM hidden_offers)
+  ), available_groups AS (
+    SELECT o.group_key, MIN(o.price) AS min_price,
+      COUNT(DISTINCT o.shop_id) AS shop_count, COUNT(*) AS offer_count${leadShop}${preview}
+    FROM available_offers o CROSS JOIN shops s ON s.id = o.shop_id
+    GROUP BY o.group_key
+  ), stock_filtered_groups AS (
+    SELECT p.group_key, p.brand_group, p.display_name, p.shop_category,
+      p.attr_sms, p.attr_type, p.attr_plan, p.attr_duration, p.updated_at,
+      COALESCE(a.min_price, p.min_price) AS min_price,
+      COALESCE(a.shop_count, p.shop_count) AS shop_count,
+      COALESCE(a.offer_count, p.offer_count) AS offer_count,
+      ${needsLeadShop ? "COALESCE(a.lead_shop_name, p.lead_shop_name)" : "NULL"} AS lead_shop_name,
+      ${recommendsShops ? "COALESCE(a.offers_preview_json, p.offers_preview_json)" : "NULL"} AS offers_preview_json
+    FROM ${productSource} LEFT JOIN available_groups a ON a.group_key = p.group_key
+    WHERE a.group_key IS NOT NULL OR p.group_key NOT IN (SELECT group_key FROM affected_groups)
+  )`;
+}
+
+/** Recompute full group details when a quote is hidden, including quotes beyond the stored preview. */
 function filteredGroupsSql(hiddenOffers: string, pageOnly = false): string {
   const requestedGroups = pageOnly ? "requested_stock_groups(group_key) AS MATERIALIZED (SELECT value FROM json_each(?))," : "";
   const productSource = pageOnly
