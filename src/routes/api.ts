@@ -3,7 +3,7 @@ import { normalizeSubmittedShopUrl } from "../collector/submittedShopUrl";
 import { authenticated as adminAuthenticated, getIngestHash, handleAdminRoute, matchesIngestSecret, settings as adminSettings } from "./admin";
 import { cachedQuery, cachedShopCount, canCacheQuery, catalogVersion, catalogIndexes } from "../cache/queryCache";
 import {
-  TYPE_SQL_EXPR, PLAN_SQL_EXPR, loadProductBuckets, cachedProductBuckets, loadStockProductCatalog,
+  TYPE_SQL_EXPR, PLAN_SQL_EXPR, loadProductBuckets, cachedProductStats, loadStockProductCatalog,
   loadHomepageStockCatalog, summarizeProducts, catalogGroups, loadCatalogGroupCounts,
 } from "./productStats";
 import {
@@ -370,23 +370,24 @@ export async function handleGetProducts(
       () => loadHomepageStockCatalog(env.DB, stockFilter, topShops), STOCK_CATALOG_WINDOW_SECONDS)
     : undefined;
   const stockCatalog = !homepageCatalog && stockFilter && cacheStockCatalog
-    ? await cachedQuery(url, `stock-catalog:${JSON.stringify([version, stockAsOf, Boolean(hideLastSyncOutOfStock), q, sort, recommendationKey])}`, () =>
+    ? await cachedProductStats(url, `stock-catalog:${JSON.stringify([version, stockAsOf, Boolean(hideLastSyncOutOfStock), q, sort, recommendationKey])}`, () =>
       loadStockProductCatalog(env.DB, stockFilter.groupsSql, searchWhereSql, orderSql,
-        [...stockFilter.params, ...searchParams, ...orderParams]), STOCK_CATALOG_WINDOW_SECONDS)
+        [...stockFilter.params, ...searchParams, ...orderParams]), STOCK_CATALOG_WINDOW_SECONDS, true)
     : undefined;
   const buckets = homepageCatalog ? [] : stockCatalog?.buckets ?? (stockFilter
     ? await loadProductBuckets(env.DB, searchWhereSql, searchParams, stockFilter)
-    : await cachedProductBuckets(url, `product-stats:${version}:${scopeKey}`, () =>
+    : await cachedProductStats(url, `product-stats:${version}:${scopeKey}`, () =>
       loadProductBuckets(env.DB, searchWhereSql, searchParams), 300, Boolean(scopeKey)));
-  // Only text search and stock filtering need the full matching key set.
-  // For other filters, 501 keys are enough to select the query strategy.
-  const stats = homepageCatalog ?? summarizeProducts(buckets, normalizedQuery, q || stockFilter ? Infinity : 501);
+  // The cached stock catalog already carries its order. Collect matching keys
+  // only when filters need to narrow it. The direct stock query filters in SQL.
+  const keyLimit = stockFilter ? (stockCatalog && filters.length ? Infinity : 0) : (q ? Infinity : 501);
+  const stats = homepageCatalog ?? summarizeProducts(buckets, normalizedQuery, keyLimit);
   const visibleTotal = fullCatalog ? stats.total : Math.min(stats.total, PUBLIC_PRODUCT_RESULT_LIMIT);
   const pageLength = Math.min(pageSize, visibleTotal - offset);
   const siteGroups = includeFacets ? await cachedQuery(url, `catalog-groups:${version}`, async () =>
     q || stockFilter ? loadCatalogGroupCounts(env.DB) : catalogGroups(buckets)) : undefined;
   // 搜索已在统计扫描中确定匹配键，列表不再重新执行文本扫描和店名关联子查询。
-  const useMatchedKeys = Boolean(q) || (filters.length > 0 && stats.groupKeys.length <= 500);
+  const useMatchedKeys = !stockFilter && (Boolean(q) || (filters.length > 0 && stats.groupKeys.length <= 500));
   const listFrom = useMatchedKeys ? "json_each(?) AS matched CROSS JOIN product_groups AS p" : "product_groups";
   const listWhere = useMatchedKeys
     ? `WHERE p.group_key = matched.value${selectedScope.sql ? ` AND ${selectedScope.sql.slice(6)}` : ""}`
@@ -397,12 +398,20 @@ export async function handleGetProducts(
     if (stockFilter) {
       const catalogOrder = homepageCatalog?.groupKeys ?? stockCatalog?.orderedKeys;
       if (catalogOrder) {
-        let orderedKeys = catalogOrder;
-        if (!homepageCatalog && stats.total !== orderedKeys.length) {
+        let keys: string[];
+        if (!homepageCatalog && stats.total !== catalogOrder.length) {
           const matchedKeys = new Set(stats.groupKeys);
-          orderedKeys = orderedKeys.filter(key => matchedKeys.has(key));
+          keys = [];
+          let skipped = 0;
+          for (const key of catalogOrder) {
+            if (!matchedKeys.has(key)) continue;
+            if (skipped < offset) { skipped += 1; continue; }
+            keys.push(key);
+            if (keys.length === pageLength) break;
+          }
+        } else {
+          keys = catalogOrder.slice(offset, offset + pageLength);
         }
-        const keys = orderedKeys.slice(offset, offset + pageLength);
         const { results } = await env.DB.prepare(`${stockFilter.pageGroupsSql} SELECT * FROM stock_filtered_groups`)
           .bind(JSON.stringify(keys), ...stockFilter.params).all<ProductGroupRow>();
         const rows = new Map(results.map(row => [row.group_key, row]));

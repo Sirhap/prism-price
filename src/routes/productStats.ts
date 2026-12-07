@@ -22,11 +22,18 @@ export interface ProductStatBucket {
   keys: string[];
 }
 
+export interface StockProductCatalog {
+  buckets: ProductStatBucket[];
+  orderedKeys: string[];
+}
+
+export type ProductStatsData = ProductStatBucket[] | StockProductCatalog;
+
 /** Self-hosted memo stores plain data only, never D1 handles or request-scoped promises. */
 export interface ProductStatsMemo {
-  get(key: string): ProductStatBucket[] | undefined;
+  get(key: string): ProductStatsData | undefined;
   isOversized(key: string): boolean;
-  put(key: string, buckets: ProductStatBucket[], seconds: number): boolean;
+  put(key: string, data: ProductStatsData, seconds: number): boolean;
 }
 
 let localProductStatsMemo: ProductStatsMemo | undefined;
@@ -36,26 +43,27 @@ export function configureLocalProductStatsMemo(memo: ProductStatsMemo): void {
 }
 
 /** Share the read-only statistics across local requests without repeatedly parsing their JSON. */
-export async function cachedProductBuckets(
-  url: URL, key: string, load: () => Promise<ProductStatBucket[]>, seconds = 300, preserveSerializedCache = false,
-): Promise<ProductStatBucket[]> {
+export async function cachedProductStats<T extends ProductStatsData>(
+  url: URL, key: string, load: () => Promise<T>, seconds = 300, preserveSerializedCache = false,
+): Promise<T> {
   if (!localProductStatsMemo || !canCacheQuery(url)) return cachedQuery(url, key, load, seconds);
   const memoKey = JSON.stringify([url.origin, key]);
-  const hit = localProductStatsMemo.get(memoKey);
+  // Each cache key family has a single result type.
+  const hit = localProductStatsMemo.get(memoKey) as T | undefined;
   if (hit) return hit;
   if (localProductStatsMemo.isOversized(memoKey)) return cachedQuery(url, key, load, seconds);
   // Search scopes retain the serialized cache for cases where another search
   // evicts their parsed value. Do not extend the lifetime of an existing hit.
   const start = Date.now();
   let loaded = false;
-  const buckets = preserveSerializedCache
+  const data = preserveSerializedCache
     ? await cachedQuery(url, key, () => { loaded = true; return load(); }, seconds)
     : await load();
-  if (preserveSerializedCache && !loaded) return buckets;
+  if (preserveSerializedCache && !loaded) return data;
   const remainingSeconds = seconds - (Date.now() - start) / 1000;
-  if (localProductStatsMemo.put(memoKey, buckets, remainingSeconds)) return buckets;
+  if (localProductStatsMemo.put(memoKey, data, remainingSeconds)) return data;
   // Oversized values retain the existing serialized-cache behavior.
-  return preserveSerializedCache ? buckets : cachedQuery(url, key, () => Promise.resolve(buckets), seconds);
+  return preserveSerializedCache ? data : cachedQuery(url, key, () => Promise.resolve(data), seconds);
 }
 
 interface AggregatedProductRow {
@@ -115,7 +123,7 @@ export async function loadProductBuckets(
 /** 库存路径一次扫描同时产出分面桶和有序主键，保持原有读取预算。 */
 export async function loadStockProductCatalog(
   db: D1Database, stockGroupsSql: string, searchWhere: string, orderSql: string, params: Array<string | number>,
-): Promise<{ buckets: ProductStatBucket[]; orderedKeys: string[] }> {
+): Promise<StockProductCatalog> {
   const { results } = await db.prepare(`${productScopeSql("stock_filtered_groups", searchWhere, stockGroupsSql, ORDERED_SCOPE_COLUMNS)}
     SELECT group_key, brand_group, normalized_type, normalized_plan, attr_duration, min_price, offer_count
     FROM scope ${orderSql}`).bind(...params).all<ProductScopeRow>();

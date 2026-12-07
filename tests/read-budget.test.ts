@@ -306,6 +306,8 @@ it("库存筛选的首屏与翻页有独立读取预算", async () => {
     expect(narrowed.body).toEqual(freshNarrowed.body);
     expect(narrowed.rows).toBeLessThan(freshNarrowed.rows);
     const narrowedNext = await load(2, narrowedFlags + "&facets=0");
+    const freshNarrowedNext = await load(2, narrowedFlags + "&facets=0", "localhost");
+    expect(narrowedNext.body).toEqual(freshNarrowedNext.body);
     expect(narrowedNext.rows).toBeLessThan(500);
   } finally {
     clock.mockRestore();

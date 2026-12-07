@@ -1,4 +1,4 @@
-import type { ProductStatBucket, ProductStatsMemo } from "../../src/routes/productStats";
+import type { ProductStatsData, ProductStatsMemo } from "../../src/routes/productStats";
 
 /**
  * Keep at most two statistics snapshots within an estimated 24 MiB. Requests only read these
@@ -9,7 +9,7 @@ export function createProductStatsMemo(
   now: () => number = Date.now,
   maxEntries = 2,
 ): ProductStatsMemo {
-  const entries = new Map<string, { buckets: ProductStatBucket[]; expiresAt: number; size: number }>();
+  const entries = new Map<string, { data: ProductStatsData; expiresAt: number; size: number }>();
   let usedBytes = 0;
   let oversized: { key: string; expiresAt: number } | undefined;
 
@@ -27,16 +27,23 @@ export function createProductStatsMemo(
       if (entry.expiresAt <= now()) { remove(key); return undefined; }
       entries.delete(key);
       entries.set(key, entry);
-      return entry.buckets;
+      return entry.data;
     },
     isOversized(key) {
       if (oversized && oversized.expiresAt <= now()) oversized = undefined;
       return oversized?.key === key;
     },
-    put(key, buckets, seconds) {
+    put(key, data, seconds) {
       // Estimate object and string overhead conservatively without serializing
       // the full result; the limit is an estimate, not a runtime heap limit.
       let size = 2 * key.length + 128;
+      const buckets = Array.isArray(data) ? data : data.buckets;
+      if (!Array.isArray(data)) {
+        for (const groupKey of data.orderedKeys) {
+          size += 48 + 2 * groupKey.length;
+          if (size > maxBytes) break;
+        }
+      }
       for (const bucket of buckets) {
         size += 320 + 2 * (bucket.brand_group.length + bucket.normalized_type.length +
           bucket.normalized_plan.length + bucket.attr_duration.length);
@@ -56,7 +63,7 @@ export function createProductStatsMemo(
         if (oldest === undefined) break;
         remove(oldest);
       }
-      entries.set(key, { buckets, expiresAt: now() + seconds * 1000, size });
+      entries.set(key, { data, expiresAt: now() + seconds * 1000, size });
       usedBytes += size;
       return true;
     },
