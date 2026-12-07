@@ -4,6 +4,7 @@ import {
   PRODUCT_TYPE_OPTIONS, PUBLIC_PRODUCT_RESULT_LIMIT, type NormalizedProductQuery,
 } from "./search";
 import { stockHomepageGroupsSql } from "./productStockFilter";
+import { cachedQuery, canCacheQuery } from "../cache/queryCache";
 
 export const TYPE_SQL_EXPR = "CASE WHEN attr_sms = 'service' THEN 'sms-service' WHEN attr_type = 'cdk' THEN 'recharge' ELSE attr_type END";
 export const PLAN_SQL_EXPR = "CASE WHEN attr_plan = 'business' THEN 'team' WHEN attr_plan IN ('free', 'plus', 'pro', 'ultra', 'team', 'pro5', 'pro20') THEN attr_plan ELSE '' END";
@@ -19,6 +20,42 @@ export interface ProductStatBucket {
   groups: number;
   offers: number;
   keys: string[];
+}
+
+/** Self-hosted memo stores plain data only, never D1 handles or request-scoped promises. */
+export interface ProductStatsMemo {
+  get(key: string): ProductStatBucket[] | undefined;
+  isOversized(key: string): boolean;
+  put(key: string, buckets: ProductStatBucket[], seconds: number): boolean;
+}
+
+let localProductStatsMemo: ProductStatsMemo | undefined;
+
+export function configureLocalProductStatsMemo(memo: ProductStatsMemo): void {
+  localProductStatsMemo = memo;
+}
+
+/** Share the read-only statistics across local requests without repeatedly parsing their JSON. */
+export async function cachedProductBuckets(
+  url: URL, key: string, load: () => Promise<ProductStatBucket[]>, seconds = 300, preserveSerializedCache = false,
+): Promise<ProductStatBucket[]> {
+  if (!localProductStatsMemo || !canCacheQuery(url)) return cachedQuery(url, key, load, seconds);
+  const memoKey = JSON.stringify([url.origin, key]);
+  const hit = localProductStatsMemo.get(memoKey);
+  if (hit) return hit;
+  if (localProductStatsMemo.isOversized(memoKey)) return cachedQuery(url, key, load, seconds);
+  // Search scopes retain the serialized cache for cases where another search
+  // evicts their parsed value. Do not extend the lifetime of an existing hit.
+  const start = Date.now();
+  let loaded = false;
+  const buckets = preserveSerializedCache
+    ? await cachedQuery(url, key, () => { loaded = true; return load(); }, seconds)
+    : await load();
+  if (preserveSerializedCache && !loaded) return buckets;
+  const remainingSeconds = seconds - (Date.now() - start) / 1000;
+  if (localProductStatsMemo.put(memoKey, buckets, remainingSeconds)) return buckets;
+  // Oversized values retain the existing serialized-cache behavior.
+  return preserveSerializedCache ? buckets : cachedQuery(url, key, () => Promise.resolve(buckets), seconds);
 }
 
 interface AggregatedProductRow {
@@ -205,7 +242,9 @@ function priceBand(value: number): string {
 }
 
 /** 从同一份桶数据计算替换本维度后的计数；精确价格保证自定义上下限不被区间近似。 */
-export function summarizeProducts(buckets: readonly ProductStatBucket[], query: NormalizedProductQuery) {
+export function summarizeProducts(
+  buckets: readonly ProductStatBucket[], query: NormalizedProductQuery, groupKeyLimit = Infinity,
+) {
   const { group, type, plan, duration, price } = query.appliedFilters;
   const { minPrice, maxPrice } = query.appliedPriceRange;
   const groups: Record<string, number> = Object.fromEntries(PRODUCT_GROUPS.map((name) => [name, 0]));
@@ -233,7 +272,10 @@ export function summarizeProducts(buckets: readonly ProductStatBucket[], query: 
     if (matchGroup && matchType && matchPlan && matchDuration && matchPrice) {
       total += count;
       offerTotal += Number(bucket.offers);
-      for (const key of bucket.keys) groupKeys.push(key);
+      for (const key of bucket.keys) {
+        if (groupKeys.length >= groupKeyLimit) break;
+        groupKeys.push(key);
+      }
     }
   }
   return { total, offerTotal, groupKeys, facets: { groups, options, prices } };

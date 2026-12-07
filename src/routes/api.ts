@@ -3,7 +3,7 @@ import { normalizeSubmittedShopUrl } from "../collector/submittedShopUrl";
 import { authenticated as adminAuthenticated, getIngestHash, handleAdminRoute, matchesIngestSecret, settings as adminSettings } from "./admin";
 import { cachedQuery, cachedShopCount, canCacheQuery, catalogVersion, catalogIndexes } from "../cache/queryCache";
 import {
-  TYPE_SQL_EXPR, PLAN_SQL_EXPR, loadProductBuckets, loadStockProductCatalog,
+  TYPE_SQL_EXPR, PLAN_SQL_EXPR, loadProductBuckets, cachedProductBuckets, loadStockProductCatalog,
   loadHomepageStockCatalog, summarizeProducts, catalogGroups, loadCatalogGroupCounts,
 } from "./productStats";
 import {
@@ -376,9 +376,11 @@ export async function handleGetProducts(
     : undefined;
   const buckets = homepageCatalog ? [] : stockCatalog?.buckets ?? (stockFilter
     ? await loadProductBuckets(env.DB, searchWhereSql, searchParams, stockFilter)
-    : await cachedQuery(url, `product-stats:${version}:${scopeKey}`, () =>
-      loadProductBuckets(env.DB, searchWhereSql, searchParams)));
-  const stats = homepageCatalog ?? summarizeProducts(buckets, normalizedQuery);
+    : await cachedProductBuckets(url, `product-stats:${version}:${scopeKey}`, () =>
+      loadProductBuckets(env.DB, searchWhereSql, searchParams), 300, Boolean(scopeKey)));
+  // Only text search and stock filtering need the full matching key set.
+  // For other filters, 501 keys are enough to select the query strategy.
+  const stats = homepageCatalog ?? summarizeProducts(buckets, normalizedQuery, q || stockFilter ? Infinity : 501);
   const visibleTotal = fullCatalog ? stats.total : Math.min(stats.total, PUBLIC_PRODUCT_RESULT_LIMIT);
   const pageLength = Math.min(pageSize, visibleTotal - offset);
   const siteGroups = includeFacets ? await cachedQuery(url, `catalog-groups:${version}`, async () =>
@@ -412,9 +414,11 @@ export async function handleGetProducts(
     }
     if (useMatchedKeys || !indexes.popular || recommendationKey) {
       // 排名只算一次，后续页按12/30个主键取行；不每翻一页就重排整个搜索结果。
-      const ordered = await cachedQuery(url, `product-order:${version}:${recommendationKey}:${JSON.stringify([appliedFilters, appliedPriceRange])}`, async () => {
-        const { results } = await env.DB.prepare(`SELECT group_key FROM ${listFrom} ${listWhere} ${orderSql}`)
-          .bind(...listParams, ...orderParams).all<{ group_key: string }>();
+      // Public pagination cannot expose rows past this window. Full sync reads
+      // need a separate cache entry and retain the complete ordered catalog.
+      const ordered = await cachedQuery(url, `product-order:${version}:${recommendationKey}:${JSON.stringify([fullCatalog, appliedFilters, appliedPriceRange])}`, async () => {
+        const { results } = await env.DB.prepare(`SELECT group_key FROM ${listFrom} ${listWhere} ${orderSql} LIMIT ?`)
+          .bind(...listParams, ...orderParams, fullCatalog ? -1 : PUBLIC_PRODUCT_RESULT_LIMIT).all<{ group_key: string }>();
         return results.map((row) => row.group_key);
       });
       const pageKeys = ordered.slice(offset, offset + pageLength);

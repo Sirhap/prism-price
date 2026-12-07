@@ -2,8 +2,11 @@ import worker from "../../src/index";
 import { configureLocalResponseStore } from "../../src/cache/responseStore";
 import { runSyncBatch } from "../../src/collector/scheduler";
 import { createMemoryCache } from "./memory-cache";
+import { createProductStatsMemo } from "./product-stats-memo";
+import { configureLocalProductStatsMemo } from "../../src/routes/productStats";
 
 configureLocalResponseStore(createMemoryCache());
+configureLocalProductStatsMemo(createProductStatsMemo());
 
 type ServerEnv = Env & { SERVER_CRON_SECRET: string };
 

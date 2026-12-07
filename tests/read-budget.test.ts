@@ -89,6 +89,38 @@ it("缓存命中零读取，商品与店铺翻页只取当前页，Cookie和随�
   console.log(JSON.stringify({kind:'warm-read-budget',measurements}));
 });
 
+it("自托管入口复用统计且数据库版本变化后更新筛选结果", async () => {
+  const { default: worker } = await import("../deploy/huoshan/entry");
+  const { createExecutionContext, waitOnExecutionContext } = await import("cloudflare:test");
+  const query = "minPrice=0&maxPrice=20&sort=price-asc&facets=0";
+  const read = async (pageSize: number) => {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`https://self-hosted-stats.example/api/products?${query}&pageSize=${pageSize}`,
+        { headers: { "User-Agent": "Mozilla/5.0" } }),
+      { ...env, SERVER_CRON_SECRET: "test" }, ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(200);
+    return response.json<{ total: number; items: Array<{ id: string }> }>();
+  };
+
+  const first = await read(1);
+  const second = await read(2);
+  expect(second.total).toBe(first.total);
+  expect(second.items[0]).toEqual(first.items[0]);
+
+  await env.DB.prepare("UPDATE product_groups SET min_price = 999, updated_at = '2030-01-01' WHERE group_key = 'g-3000'").run();
+  try {
+    const updated = await read(3);
+    expect(updated.total).toBe(first.total - 1);
+    const direct = await handleGetProducts(new URL(`http://localhost/api/products?${query}&pageSize=3`), env);
+    expect(await direct.json()).toEqual(updated);
+  } finally {
+    await env.DB.prepare("UPDATE product_groups SET min_price = 1, updated_at = '2026-11-12' WHERE group_key = 'g-3000'").run();
+  }
+});
+
 it("公开商品只能翻到展示上限，完整分页需要已有同步密钥", async () => {
   const { default: worker } = await import("../src/index");
   const { createExecutionContext, waitOnExecutionContext } = await import("cloudflare:test");
@@ -129,6 +161,40 @@ it("公开商品只能翻到展示上限，完整分页需要已有同步密钥"
   const detail = await load("offerKey=g-500&page=10000");
   expect(detail.response.status).toBe(200);
   expect(await detail.response.json()).toMatchObject({ items: [{ id: "g-500" }] });
+});
+
+it("搜索排序只读取公开窗口，授权完整读取与公开缓存互不影响", async () => {
+  const { default: worker } = await import("../src/index");
+  const { createExecutionContext, waitOnExecutionContext } = await import("cloudflare:test");
+  const read = async (origin: string, full: boolean) => {
+    const observed = observeD1(env.DB, true);
+    const ctx = createExecutionContext();
+    const query = `q=基准&page=7&pageSize=47&sort=price-asc&facets=0${full ? "&full=1" : ""}`;
+    const response = await worker.fetch(new Request(`${origin}/api/products?${query}`, {
+      headers: full ? { Authorization: `Bearer ${env.INGEST_SECRET}` } : undefined,
+    }), { ...env, DB: observed.db }, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(200);
+    const body = await response.json<{ items: Array<{ id: string }>; total: number }>();
+    const order = observed.cost.statements.find(statement =>
+      statement.sql.startsWith("SELECT group_key FROM json_each(?) AS matched"));
+    expect(order).toBeDefined();
+    return { body, orderBytes: order!.resultBytes };
+  };
+
+  for (const [origin, firstFull] of [
+    ["https://window-first.example", false], ["https://complete-first.example", true],
+  ] as const) {
+    const first = await read(origin, firstFull);
+    const second = await read(origin, !firstFull);
+    const limited = firstFull ? second : first;
+    const complete = firstFull ? first : second;
+    expect(limited.body.total).toBe(6000);
+    expect(limited.body.items).toHaveLength(PUBLIC_PRODUCT_RESULT_LIMIT - 6 * 47);
+    expect(complete.body.items).toHaveLength(47);
+    expect(complete.body.items.slice(0, limited.body.items.length)).toEqual(limited.body.items);
+    expect(complete.orderBytes).toBeGreaterThan(limited.orderBytes * 4);
+  }
 });
 
 it("整店报价必须通过密钥鉴权，历史共享缓存也不能绕过", async () => {
