@@ -242,15 +242,17 @@ export function searchTerms(query: string): string[] {
 
 /**
  * 构造商品列表默认排序 SQL；当存在搜索词且 sort=relevance 时优先按搜索相关度排序。
+ * needsLeadShop 表明调用方必须提供重算后的 lead_shop_name 列。
  * 全部使用 = 与 INSTR(LOWER(...), ?)，不受 LIKE 50 字节限制且绑定参数严格可控（<= 28 个）。
  */
-export function buildProductRelevanceOrder(query: string): { orderSql: string; params: string[] } {
+export function buildProductRelevanceOrder(query: string): { orderSql: string; params: string[]; needsLeadShop: boolean } {
   const tieBreaker = "shop_count DESC, min_price ASC, group_key ASC";
   const terms = searchTerms(query);
   if (terms.length === 0) {
     return {
       orderSql: `ORDER BY ${tieBreaker}`,
       params: [],
+      needsLeadShop: false,
     };
   }
 
@@ -276,6 +278,7 @@ export function buildProductRelevanceOrder(query: string): { orderSql: string; p
   return {
     orderSql: `ORDER BY (${scoreParts.join(" + ")}) DESC, ${tieBreaker}`,
     params,
+    needsLeadShop: true,
   };
 }
 

@@ -335,6 +335,31 @@ it("带库存筛选的精确搜索避免重算无关商品组", async () => {
   }
 });
 
+it("宽关键词和少量缺货一起查询时保持扫描预算", async () => {
+  const time = Date.parse("2026-11-27T04:20:00Z");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE shops SET last_closed_at = NULL WHERE last_closed_at IS NOT NULL"),
+    env.DB.prepare("UPDATE offers SET stock_count = NULL, last_observed_at = NULL WHERE stock_count = 0"),
+    env.DB.prepare(`UPDATE offers SET stock_count = 0, last_observed_at = ?
+      WHERE CAST(SUBSTR(id, 3) AS INTEGER) <= 180`).bind(new Date(time - 1000).toISOString()),
+  ]);
+  const query = new URLSearchParams({ q: "基准", hideRecentOutOfStock: "1", sort: "updated-desc", pageSize: "6" });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(time);
+  try {
+    const measured = observeD1(env.DB);
+    const cached = await handleGetProducts(new URL(`https://budget-stock-broad.example/api/products?${query}`),
+      { ...env, DB: measured.db });
+    const direct = await handleGetProducts(new URL(`http://localhost/api/products?${query}`), env);
+    const body = await cached.json();
+    expect(body).toEqual(await direct.json());
+    expect(body).toMatchObject({ total: 6000, visibleTotal: PUBLIC_PRODUCT_RESULT_LIMIT });
+    console.log(JSON.stringify({ kind: "stock-broad-budget", rows: measured.cost.rowsRead }));
+    expect(measured.cost.rowsRead).toBeLessThan(38_000);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("缺少排序及时间索引的服务器快照仍能低读取翻页", async () => {
   for (const name of ["idx_pg_updated","idx_pg_shop_count","idx_pg_price","idx_pg_brand_price","idx_shops_updated","idx_shops_next_sync"]) {
     await env.DB.prepare(`DROP INDEX IF EXISTS ${name}`).run();

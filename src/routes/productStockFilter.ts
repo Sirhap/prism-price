@@ -1,5 +1,22 @@
+import { PRODUCT_OFFER_PREVIEW_LIMIT } from "../types";
+
 const RECENT_STOCK_MS = 24 * 60 * 60 * 1000;
 export const STOCK_CATALOG_WINDOW_SECONDS = 30;
+
+const STOCK_OFFER_POSITION = "ROW_NUMBER() OVER (PARTITION BY o.group_key ORDER BY o.price, o.id) AS position";
+const VISIBLE_OFFER = "o.id NOT IN (SELECT id FROM hidden_offers)";
+const RECOMMENDED_SHOPS = `recommended_shops AS MATERIALIZED (
+  SELECT value AS shop_id, 4.0 / (1.0 + key * 0.1) AS bonus FROM json_each(?)
+),`;
+const VISIBLE_OFFER_BONUS = `MAX((SELECT bonus FROM recommended_shops WHERE shop_id = o.shop_id))
+  FILTER (WHERE o.position <= ${PRODUCT_OFFER_PREVIEW_LIMIT})`;
+
+/** Score an existing group preview using the recommended_shops CTE. */
+export function storedOfferBonus(previewSql: string): string {
+  return `COALESCE((SELECT MAX(r.bonus)
+    FROM json_each(CASE WHEN json_valid(${previewSql}) THEN ${previewSql} ELSE '[]' END) preview
+    JOIN recommended_shops r ON r.shop_id = json_extract(preview.value, '$.shopId')), 0)`;
+}
 
 export function stockCatalogWindowStart(time: number): number {
   const windowMs = STOCK_CATALOG_WINDOW_SECONDS * 1000;
@@ -60,12 +77,9 @@ export async function resolveProductStockFilter(
 
 /** Only group fields used by the default list's counters and ordering. */
 export function stockHomepageGroupsSql(hiddenOffersSql: string, recommendsShops: boolean): string {
-  const recommendations = recommendsShops ? `recommended_shops AS MATERIALIZED (
-    SELECT value AS shop_id, 4.0 / (1.0 + key * 0.1) AS bonus FROM json_each(?)
-  ),` : "";
-  const position = recommendsShops ? ", ROW_NUMBER() OVER (PARTITION BY o.group_key ORDER BY o.price, o.id) AS position" : "";
-  const liveBonus = recommendsShops ? `, MAX((SELECT bonus FROM recommended_shops WHERE shop_id = o.shop_id))
-    FILTER (WHERE o.position <= 12) AS bonus` : "";
+  const recommendations = recommendsShops ? RECOMMENDED_SHOPS : "";
+  const position = recommendsShops ? `, ${STOCK_OFFER_POSITION}` : "";
+  const liveBonus = recommendsShops ? `, ${VISIBLE_OFFER_BONUS} AS bonus` : "";
   const groupColumns = "p.group_key, p.brand_group, p.attr_type, p.attr_plan, p.attr_duration, p.attr_sms";
   return `WITH hidden_offers AS MATERIALIZED (
     ${hiddenOffersSql}
@@ -74,7 +88,7 @@ export function stockHomepageGroupsSql(hiddenOffersSql: string, recommendsShops:
   ), ${recommendations} available_offers AS (
     SELECT o.group_key, o.shop_id, o.price${position}
     FROM affected_groups a CROSS JOIN offers o ON o.group_key = a.group_key
-    WHERE o.id NOT IN (SELECT id FROM hidden_offers)
+    WHERE ${VISIBLE_OFFER}
   ), available_groups AS MATERIALIZED (
     SELECT o.group_key, MIN(o.price) AS min_price, COUNT(DISTINCT o.shop_id) AS shop_count,
       COUNT(*) AS offer_count${liveBonus}
@@ -89,52 +103,64 @@ export function stockHomepageGroupsSql(hiddenOffersSql: string, recommendsShops:
   )`;
 }
 
-/** Match product metadata and visible shop offers before recomputing the catalog's sort fields. */
+/**
+ * Match stored product names/categories and visible shop offers before recomputing sort fields.
+ * The internal search SQL provides shared shop-match CTEs and a predicate without a WHERE prefix.
+ * Bind hidden-offer values, ranked shop IDs as JSON (if enabled), shop matches, then product matches twice.
+ */
 export function stockCatalogGroupsSql(
-  hiddenOffersSql: string, searchWhere: string, { needsLeadShop, recommendsShops }: {
+  hiddenOffersSql: string, { predicate, shopMatches }: { predicate: string; shopMatches: string[] },
+  { needsLeadShop, recommendsShops }: {
     needsLeadShop: boolean;
     recommendsShops: boolean;
   },
 ): string {
   // The search predicate uses stored product names/categories and visible shop offers.
   // Lead-shop relevance is computed after filtering because the cheapest visible shop may change.
-  const candidates = searchWhere ? `candidate_groups AS MATERIALIZED (
-    SELECT group_key FROM product_groups ${searchWhere}
+  // Probe only groups that need recalculation. Unchanged groups can match in the final table scan.
+  const candidates = predicate ? `matching_affected_groups AS MATERIALIZED (
+    SELECT p.group_key FROM affected_groups k
+    CROSS JOIN product_groups p ON p.group_key = k.affected_group_key
+    WHERE ${predicate}
   ),` : "";
-  const candidateFilter = searchWhere ? "WHERE group_key IN (SELECT group_key FROM candidate_groups)" : "";
-  const productSource = searchWhere
-    ? "candidate_groups k CROSS JOIN product_groups p ON p.group_key = k.group_key"
-    : "product_groups p";
+  const affectedSource = predicate
+    ? "matching_affected_groups a"
+    : "affected_groups a";
+  const affectedKey = predicate ? "a.group_key" : "a.affected_group_key";
+  const unchangedSearch = predicate ? ` AND (${predicate})` : "";
+  const shopMatchCtes = shopMatches.length ? `${shopMatches.join(", ")},` : "";
   const position = needsLeadShop || recommendsShops
-    ? ", ROW_NUMBER() OVER (PARTITION BY o.group_key ORDER BY o.price, o.id) AS position"
+    ? `, ${STOCK_OFFER_POSITION}`
     : "";
   const leadShop = needsLeadShop ? ", MAX(s.shop_name) FILTER (WHERE o.position = 1) AS lead_shop_name" : "";
-  // The recommendation score reads only shop IDs from the first 12 visible offers.
-  const preview = recommendsShops ? `, json_group_array(json_object('shopId', o.shop_id)
-    ORDER BY o.position) FILTER (WHERE o.position <= 12) AS offers_preview_json` : "";
+  // Zero is a real live score if an affected group has lost all of its ranked offers.
+  const liveBonus = recommendsShops ? `, COALESCE(${VISIBLE_OFFER_BONUS}, 0) AS bonus` : "";
+  const baselineBonus = recommendsShops ? storedOfferBonus("p.offers_preview_json") : "0";
   return `WITH hidden_offers AS MATERIALIZED (
     ${hiddenOffersSql}
-  ), ${candidates} affected_groups AS MATERIALIZED (
-    SELECT DISTINCT group_key FROM hidden_offers ${candidateFilter}
-  ), available_offers AS (
+  ), ${recommendsShops ? RECOMMENDED_SHOPS : ""} ${shopMatchCtes} affected_groups AS MATERIALIZED (
+    SELECT DISTINCT group_key AS affected_group_key FROM hidden_offers
+  ), ${candidates} available_offers AS (
     SELECT o.group_key, o.shop_id, o.price${position}
-    FROM affected_groups a CROSS JOIN offers o ON o.group_key = a.group_key
-    WHERE o.id NOT IN (SELECT id FROM hidden_offers)
+    FROM ${affectedSource} CROSS JOIN offers o ON o.group_key = ${affectedKey}
+    WHERE ${VISIBLE_OFFER}
   ), available_groups AS (
-    SELECT o.group_key, MIN(o.price) AS min_price,
-      COUNT(DISTINCT o.shop_id) AS shop_count, COUNT(*) AS offer_count${leadShop}${preview}
+    SELECT o.group_key AS affected_group_key, MIN(o.price) AS min_price,
+      COUNT(DISTINCT o.shop_id) AS shop_count, COUNT(*) AS offer_count${leadShop}${liveBonus}
     FROM available_offers o CROSS JOIN shops s ON s.id = o.shop_id
     GROUP BY o.group_key
   ), stock_filtered_groups AS (
-    SELECT p.group_key, p.brand_group, p.display_name, p.shop_category,
+    SELECT p.group_key, p.brand_group,
+      ${needsLeadShop ? "p.display_name, p.shop_category" : "NULL AS display_name, NULL AS shop_category"},
       p.attr_sms, p.attr_type, p.attr_plan, p.attr_duration, p.updated_at,
       COALESCE(a.min_price, p.min_price) AS min_price,
       COALESCE(a.shop_count, p.shop_count) AS shop_count,
       COALESCE(a.offer_count, p.offer_count) AS offer_count,
       ${needsLeadShop ? "COALESCE(a.lead_shop_name, p.lead_shop_name)" : "NULL"} AS lead_shop_name,
-      ${recommendsShops ? "COALESCE(a.offers_preview_json, p.offers_preview_json)" : "NULL"} AS offers_preview_json
-    FROM ${productSource} LEFT JOIN available_groups a ON a.group_key = p.group_key
-    WHERE a.group_key IS NOT NULL OR p.group_key NOT IN (SELECT group_key FROM affected_groups)
+      ${recommendsShops ? `COALESCE(a.bonus, ${baselineBonus})` : "0"} AS recommendation_bonus
+    FROM product_groups p LEFT JOIN available_groups a ON a.affected_group_key = p.group_key
+    WHERE a.affected_group_key IS NOT NULL
+      OR (p.group_key NOT IN (SELECT affected_group_key FROM affected_groups)${unchangedSearch})
   )`;
 }
 
@@ -150,10 +176,10 @@ function filteredGroupsSql(hiddenOffers: string, pageOnly = false): string {
   SELECT DISTINCT group_key FROM hidden_offers
 ), available_offers AS (
   SELECT o.id, o.group_key, o.shop_id, o.price, o.stock_count, o.stock_status, o.item_url, o.updated_at,
-    ROW_NUMBER() OVER (PARTITION BY o.group_key ORDER BY o.price, o.id) AS position,
+    ${STOCK_OFFER_POSITION},
     COUNT(*) OVER (PARTITION BY o.group_key) AS group_size
   FROM affected_groups a CROSS JOIN offers o ON o.group_key = a.group_key
-  WHERE o.id NOT IN (SELECT id FROM hidden_offers)
+  WHERE ${VISIBLE_OFFER}
 ), available_groups AS (
   SELECT o.group_key, MIN(o.price) AS min_price,
     AVG(o.price) FILTER (WHERE o.position IN ((o.group_size + 1) / 2, (o.group_size + 2) / 2)) AS median_price,
@@ -168,7 +194,7 @@ function filteredGroupsSql(hiddenOffers: string, pageOnly = false): string {
       'price', o.price, 'stockCount', o.stock_count, 'stockStatus', o.stock_status,
       'itemUrl', o.item_url, 'updatedAt', o.updated_at, 'staleDays', s.stale_days,
       'shopProductCount', s.product_count
-    ) ORDER BY o.position) FILTER (WHERE o.position <= 12) AS offers_preview_json
+    ) ORDER BY o.position) FILTER (WHERE o.position <= ${PRODUCT_OFFER_PREVIEW_LIMIT}) AS offers_preview_json
   FROM available_offers o CROSS JOIN shops s ON s.id = o.shop_id
   GROUP BY o.group_key
 ), stock_filtered_groups AS (

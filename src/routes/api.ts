@@ -38,7 +38,7 @@ import {
   searchTerms,
   type ShopSortOption,
 } from "./search";
-import { PRODUCT_GROUPS, type AdapterType, type ShopRecord } from "../types";
+import { PRODUCT_GROUPS, PRODUCT_OFFER_PREVIEW_LIMIT, type AdapterType, type ShopRecord } from "../types";
 import {
   computeStaleDays,
   deleteShopById,
@@ -274,15 +274,29 @@ export async function handleGetProducts(
 
   const searchParts: string[] = [];
   const searchParams: Array<string | number> = [];
+  const stockSearchParts: string[] = [];
+  const stockShopMatches: string[] = [];
+  const stockShopParams: string[] = [];
+  const stockProductParams: string[] = [];
   for (const term of searchTerms(q)) {
-    const matches = ["display_name", "shop_category", "shop_name"].map((column) => containsMatch(column, term));
-    searchParts.push(`(${matches[0].sql} OR ${matches[1].sql}
-      OR group_key IN (SELECT group_key FROM offers WHERE shop_id IN
-        (SELECT id FROM shops WHERE ${matches[2].sql})
-        ${stockFilter ? "AND id NOT IN (SELECT id FROM hidden_offers)" : ""}))`);
-    searchParams.push(...matches.map((match) => match.value));
+    const name = containsMatch("display_name", term);
+    const category = containsMatch("shop_category", term);
+    const shop = containsMatch("shop_name", term);
+    const productMatch = `${name.sql} OR ${category.sql}`;
+    const matchingOffers = `FROM offers WHERE shop_id IN (SELECT id FROM shops WHERE ${shop.sql})
+      ${stockFilter ? "AND id NOT IN (SELECT id FROM hidden_offers)" : ""}`;
+    searchParts.push(`(${productMatch} OR group_key IN (SELECT group_key ${matchingOffers}))`);
+    searchParams.push(name.value, category.value, shop.value);
+    if (stockFilter && cacheStockCatalog) {
+      const match = `stock_shop_match_${stockShopMatches.length}`;
+      stockShopMatches.push(`${match} AS MATERIALIZED (SELECT DISTINCT group_key ${matchingOffers})`);
+      stockSearchParts.push(`(${productMatch} OR group_key IN (SELECT group_key FROM ${match}))`);
+      stockShopParams.push(shop.value);
+      stockProductParams.push(name.value, category.value);
+    }
   }
-  const searchWhereSql = searchParts.length ? `WHERE ${searchParts.join(" AND ")}` : "";
+  const searchPredicate = searchParts.join(" AND ");
+  const searchWhereSql = searchPredicate ? `WHERE ${searchPredicate}` : "";
 
   const filters: Array<{ key: string; clause: string; params: Array<string | number> }> = [];
   if (group !== "all") filters.push({ key: "group", clause: "brand_group = ?", params: [group] });
@@ -320,6 +334,7 @@ export async function handleGetProducts(
 
   let orderSql = "ORDER BY shop_count DESC, min_price ASC, group_key ASC";
   let orderParams: string[] = [];
+  let needsLeadShop = false;
   if (sort === "price-asc") {
     orderSql = "ORDER BY min_price ASC, shop_count DESC, group_key ASC";
   } else if (sort === "updated-desc") {
@@ -328,6 +343,7 @@ export async function handleGetProducts(
     const relevanceOrder = buildProductRelevanceOrder(q);
     orderSql = relevanceOrder.orderSql;
     orderParams = relevanceOrder.params;
+    needsLeadShop = relevanceOrder.needsLeadShop;
   }
 
   const includeFacets = url.searchParams.get("facets") !== "0";
@@ -336,6 +352,7 @@ export async function handleGetProducts(
   // 文本相关度仍先排序；同相关度内对店铺数做饱和处理，叠加有上限的店铺排名分。
   let recommendationKey = '';
   let topShops: string[] = [];
+  let stockOrderSql = orderSql;
   if (sort === 'relevance' && enableRecommendation) {
     try {
       const config = await adminSettings(env.DB);
@@ -357,12 +374,15 @@ export async function handleGetProducts(
         const bonus = `COALESCE((SELECT MAX(CASE json_extract(preview.value,'$.shopId') ${scores} END)
           FROM json_each(CASE WHEN json_valid(offers_preview_json) THEN offers_preview_json ELSE '[]' END) AS preview),0)`;
         const popularity = `(10.0 * shop_count / (shop_count + 10.0))`;
-        orderSql = orderSql.replace('shop_count DESC, min_price ASC', `(${popularity} + ${bonus}) DESC, shop_count DESC, min_price ASC`);
-        orderParams.push(...topShops);
+        const withShopBonus = (expression: string) => orderSql.replace('shop_count DESC, min_price ASC',
+          `(${popularity} + ${expression}) DESC, shop_count DESC, min_price ASC`);
+        stockOrderSql = withShopBonus("recommendation_bonus");
+        orderSql = withShopBonus(bonus);
         recommendationKey = `${config.revision}:${slot}`;
       }
     } catch (error) { if (!/no such table/i.test(String(error))) throw error; }
   }
+  const listOrderParams = [...orderParams, ...topShops];
   const scopeKey = searchTerms(q).join(" ");
   const homepageCatalog = stockFilter && cacheStockCatalog && !fullCatalog &&
     hideRecentOutOfStock && !hideLastSyncOutOfStock && !q && filters.length === 0 && sort === "relevance"
@@ -371,10 +391,16 @@ export async function handleGetProducts(
     : undefined;
   const stockCatalog = !homepageCatalog && stockFilter && cacheStockCatalog
     ? await cachedProductStats(url, `stock-catalog:${JSON.stringify([version, stockAsOf, Boolean(hideLastSyncOutOfStock), q, sort, recommendationKey])}`, () =>
-      loadStockProductCatalog(env.DB, stockCatalogGroupsSql(stockFilter.hiddenOffersSql, searchWhereSql, {
-        needsLeadShop: sort === "relevance" && searchParts.length > 0,
+      loadStockProductCatalog(env.DB, stockCatalogGroupsSql(stockFilter.hiddenOffersSql, {
+        predicate: stockSearchParts.join(" AND "),
+        shopMatches: stockShopMatches,
+      }, {
+        needsLeadShop,
         recommendsShops: topShops.length > 0,
-      }), orderSql, [...stockFilter.params, ...searchParams, ...orderParams]), STOCK_CATALOG_WINDOW_SECONDS, true)
+      }), stockOrderSql, [
+        ...stockFilter.params, ...(topShops.length ? [JSON.stringify(topShops)] : []),
+        ...stockShopParams, ...stockProductParams, ...stockProductParams, ...orderParams,
+      ]), STOCK_CATALOG_WINDOW_SECONDS, true)
     : undefined;
   const buckets = homepageCatalog ? [] : stockCatalog?.buckets ?? (stockFilter
     ? await loadProductBuckets(env.DB, searchWhereSql, searchParams, stockFilter)
@@ -421,7 +447,7 @@ export async function handleGetProducts(
       }
       return env.DB.prepare(`${stockFilter.groupsSql}
         SELECT * FROM stock_filtered_groups ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
-        .bind(...stockFilter.params, ...params, ...orderParams, pageLength, offset).all<ProductGroupRow>();
+        .bind(...stockFilter.params, ...params, ...listOrderParams, pageLength, offset).all<ProductGroupRow>();
     }
     if (useMatchedKeys || !indexes.popular || recommendationKey) {
       // 排名只算一次，后续页按12/30个主键取行；不每翻一页就重排整个搜索结果。
@@ -429,7 +455,7 @@ export async function handleGetProducts(
       // need a separate cache entry and retain the complete ordered catalog.
       const ordered = await cachedQuery(url, `product-order:${version}:${recommendationKey}:${JSON.stringify([fullCatalog, appliedFilters, appliedPriceRange])}`, async () => {
         const { results } = await env.DB.prepare(`SELECT group_key FROM ${listFrom} ${listWhere} ${orderSql} LIMIT ?`)
-          .bind(...listParams, ...orderParams, fullCatalog ? -1 : PUBLIC_PRODUCT_RESULT_LIMIT).all<{ group_key: string }>();
+          .bind(...listParams, ...listOrderParams, fullCatalog ? -1 : PUBLIC_PRODUCT_RESULT_LIMIT).all<{ group_key: string }>();
         return results.map((row) => row.group_key);
       });
       const pageKeys = ordered.slice(offset, offset + pageLength);
@@ -441,7 +467,7 @@ export async function handleGetProducts(
       return { results: pageKeys.flatMap((key) => { const row = rows.get(key); return row ? [row] : []; }) };
     }
     return env.DB.prepare(`SELECT * FROM product_groups ${listWhere} ${orderSql} LIMIT ? OFFSET ?`)
-      .bind(...listParams, ...orderParams, pageLength, offset).all<ProductGroupRow>();
+      .bind(...listParams, ...listOrderParams, pageLength, offset).all<ProductGroupRow>();
   };
   const [listRes, offerStatsRes] = await Promise.all([readPage(), cachedShopCount(url, env.DB, version)]);
 
@@ -486,7 +512,7 @@ export async function handleGetProducts(
       maxPrice: row.max_price,
       shopCount: row.shop_count,
       offerCount: row.offer_count,
-      offersTruncated: row.offer_count > 12,
+      offersTruncated: row.offer_count > PRODUCT_OFFER_PREVIEW_LIMIT,
       stockStatus: row.stock_status,
       updatedAt: row.updated_at,
       shopId: row.lead_shop_id,

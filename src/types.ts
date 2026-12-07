@@ -1,3 +1,6 @@
+/** Maximum visible quotes stored in a product preview and considered for recommendations. */
+export const PRODUCT_OFFER_PREVIEW_LIMIT = 12;
+
 /**
  * 商品主分类；前端目录保持相同顺序。
  */

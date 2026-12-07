@@ -1,6 +1,6 @@
 import brandRules from "../../config/brand-rules.json";
 import type { BrandRule } from "./brandClassifier";
-import { PRODUCT_GROUPS, type ProductGroup } from "../../types";
+import { PRODUCT_GROUPS, PRODUCT_OFFER_PREVIEW_LIMIT, type ProductGroup } from "../../types";
 import type {
   NormalizedOffer,
   RawShopSnapshot,
@@ -217,7 +217,7 @@ async function prepareProductGroupWrites(
     const distinctShops = new Set(rows.map((r) => r.shop_id));
     const lead = rows[0];
 
-    const previewOffers = rows.slice(0, 12).map((row) => ({
+    const previewOffers = rows.slice(0, PRODUCT_OFFER_PREVIEW_LIMIT).map((row) => ({
       id: row.id,
       shopId: row.shop_id,
       shopName: row.shop_name,

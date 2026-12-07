@@ -3,7 +3,7 @@ import {
   PRODUCT_DURATION_OPTIONS, PRODUCT_PLAN_OPTIONS, PRODUCT_PLAN_SET, PRODUCT_PRICE_OPTIONS,
   PRODUCT_TYPE_OPTIONS, PUBLIC_PRODUCT_RESULT_LIMIT, type NormalizedProductQuery,
 } from "./search";
-import { stockHomepageGroupsSql } from "./productStockFilter";
+import { stockHomepageGroupsSql, storedOfferBonus } from "./productStockFilter";
 import { cachedQuery, canCacheQuery } from "../cache/queryCache";
 
 export const TYPE_SQL_EXPR = "CASE WHEN attr_sms = 'service' THEN 'sms-service' WHEN attr_type = 'cdk' THEN 'recharge' ELSE attr_type END";
@@ -91,7 +91,7 @@ const AGGREGATE_SCOPE_COLUMNS = `brand_group, attr_sms, attr_type, attr_plan,
 const ORDERED_SCOPE_COLUMNS = `brand_group, display_name, shop_category, lead_shop_name,
   (${TYPE_SQL_EXPR}) AS normalized_type,
   (${PLAN_SQL_EXPR}) AS normalized_plan,
-  attr_duration, min_price, offer_count, shop_count, updated_at, offers_preview_json, group_key`;
+  attr_duration, min_price, offer_count, shop_count, updated_at, recommendation_bonus, group_key`;
 
 // Grouping by raw columns avoids a temporary B-tree; JS merges the few equivalent raw
 // buckets (cdk/recharge, business/team, sms-service) into the public facet buckets.
@@ -120,7 +120,7 @@ export async function loadProductBuckets(
   return fromAggregatedRows(results);
 }
 
-/** 库存路径一次扫描同时产出分面桶和有序主键，保持原有读取预算。 */
+/** Use the already search-filtered stock scope to build facet buckets and ordered keys. */
 export async function loadStockProductCatalog(
   db: D1Database, stockGroupsSql: string, orderSql: string, params: Array<string | number>,
 ): Promise<StockProductCatalog> {
@@ -147,9 +147,7 @@ export async function loadHomepageStockCatalog(
   const recommendsShops = recommendedShops.length > 0;
   const ordering = (recommendsShops ? "(10.0 * shop_count / (shop_count + 10.0) + recommendation_bonus) DESC, " : "") +
     "shop_count DESC, min_price ASC, group_key ASC";
-  const unaffectedBonus = recommendsShops ? `, COALESCE((SELECT MAX(r.bonus)
-    FROM json_each(CASE WHEN json_valid(p.offers_preview_json) THEN p.offers_preview_json ELSE '[]' END) preview
-    JOIN recommended_shops r ON r.shop_id = json_extract(preview.value, '$.shopId')), 0) AS recommendation_bonus` : "";
+  const unaffectedBonus = recommendsShops ? `, ${storedOfferBonus("p.offers_preview_json")} AS recommendation_bonus` : "";
   const affectedBonus = recommendsShops ? ", COALESCE(a.bonus, 0) AS recommendation_bonus" : "";
   // Only the leading public window from the unchanged groups can rank in the final window.
   const row = await db.prepare(`${stockHomepageGroupsSql(stock.hiddenOffersSql, recommendsShops)},
