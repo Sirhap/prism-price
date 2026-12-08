@@ -27,7 +27,7 @@ const statusSql = `CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
 const metadata = `id, code_hint AS codeHint, duration, unit, created_at AS createdAt,
   redeemed_at AS redeemedAt, reviewed_at AS reviewedAt, expires_at AS expiresAt, revoked_at AS revokedAt,
   title, link_url AS linkUrl, placement,
-  placement_choice AS placementChoice, (image_type IS NOT NULL) AS hasImage`;
+  placement_choice AS placementChoice, (placement <> 'carousel' AND image_type IS NOT NULL) AS hasImage`;
 type Unit = 'days' | 'months';
 const statuses = ['unused', 'pending', 'rejected', 'active', 'expired', 'revoked'] as const;
 type SponsorStatus = typeof statuses[number];
@@ -150,7 +150,8 @@ function insertImageParts(db: D1Database, id: string, key: string, bytes: Uint8A
 
 /** Public access is rechecked when fetching bytes so a revoked or expired upload cannot be served. */
 async function sponsorImage(db: D1Database, id: string, method: string, adminPreview = false): Promise<Response> {
-  const visibility = `redeemed_at IS NOT NULL AND (? = 1 OR (${activeSql} AND ${sponsorsEnabledSql}))`;
+  // 顶部轮播没有图片：即便库里残留旧图也不对外或对后台提供。
+  const visibility = `ads.placement <> 'carousel' AND ads.redeemed_at IS NOT NULL AND (? = 1 OR (${activeSql} AND ${sponsorsEnabledSql}))`;
   const params = [id, Number(adminPreview), Date.now()];
   let imageType: string | null | undefined;
   let data: Blob | null = null;
@@ -165,7 +166,7 @@ async function sponsorImage(db: D1Database, id: string, method: string, adminPre
     imageType = results[0]?.imageType;
     if (results[0]?.content) data = new Blob(results.map(part => Uint8Array.from(part.content!)));
   } else {
-    imageType = await db.prepare(`SELECT image_type FROM sponsor_ads WHERE id = ? AND ${visibility}`)
+    imageType = await db.prepare(`SELECT image_type FROM sponsor_ads AS ads WHERE ads.id = ? AND ${visibility}`)
       .bind(...params).first<string>('image_type');
   }
   if (!imageType) return failure('赞助内容不可用', 404);
@@ -223,7 +224,8 @@ export async function handleSponsorPublic(request: Request, db: D1Database): Pro
   const candidates = mayChoose ? requestedType === 'fixed' ? fixedPlacements : ['carousel'] : [row.placement];
   const text = validateSponsorText(data.title, data.linkUrl);
   if ('error' in text) return failure(text.error);
-  const imageData = data.image == null && candidates[0] === 'carousel' ? null : await readSponsorImage(data.image);
+  // 顶部轮播只展示标题和链接，任何情况下都不接收图片。
+  const imageData = candidates[0] === 'carousel' ? null : await readSponsorImage(data.image);
   if (imageData && 'error' in imageData) return failure(imageData.error);
   const submittedAt = Date.now();
   const imageKey = imageData ? crypto.randomUUID() : null;
@@ -284,8 +286,17 @@ async function updateSponsorContent(request: Request, db: D1Database, id: string
   if ('error' in text) return failure(text.error);
 
   const submitted = 'WHERE id = ? AND redeemed_at IS NOT NULL RETURNING id';
+  const placement = await db.prepare('SELECT placement FROM sponsor_ads WHERE id = ?').bind(id).first<string>('placement');
   let updated;
-  if (input.image === null) {
+  // 顶部轮播只保留标题和链接：编辑时忽略上传的图片，并清掉历史遗留的图片数据。
+  if (placement === 'carousel') {
+    const update = db.prepare(`UPDATE sponsor_ads SET title = ?, link_url = ?, image_type = NULL, image_key = NULL, image = NULL ${submitted}`)
+      .bind(text.title, text.linkUrl, id);
+    const removeParts = db.prepare(`DELETE FROM sponsor_image_parts WHERE sponsor_id = ?
+      AND EXISTS (SELECT 1 FROM sponsor_ads WHERE id = ? AND redeemed_at IS NOT NULL)`).bind(id, id);
+    const [saved] = await db.batch([update, removeParts]);
+    updated = saved.results[0];
+  } else if (input.image === null) {
     updated = await db.prepare(`UPDATE sponsor_ads SET title = ?, link_url = ? ${submitted}`)
       .bind(text.title, text.linkUrl, id).first();
   } else {

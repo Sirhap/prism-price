@@ -8,7 +8,7 @@
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/admin/admin.2cf6c9553611.css">
-  <script type="module" src="/admin/admin.274a14cb982d.js"></script>
+  <script type="module" src="/admin/admin.95cead24fc6d.js"></script>
 </head>
 <body>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
@@ -360,8 +360,9 @@
             <label>标题<input name="title" maxlength="80" required></label>
             <label>跳转链接<input name="linkUrl" type="url" maxlength="2048" placeholder="https://…" aria-describedby="sponsorLinkHint"></label>
             <p class="muted" id="sponsorLinkHint">留空将清除跳转链接。</p>
-            <label>更换图片<input name="image" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="sponsorImageHint"></label>
+            <label id="sponsorEditImageField">更换图片<input name="image" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="sponsorImageHint"></label>
             <p class="muted" id="sponsorImageHint">支持 JPG、PNG、WebP，最大 5 MB。未选新文件时保留当前图片。</p>
+            <p class="muted" id="sponsorEditImageNote" hidden>顶部轮播只展示标题和链接，不需要图片。</p>
           </fieldset>
           <p id="sponsorEditError" role="alert" hidden></p>
           <div class="sponsor-record-footer">

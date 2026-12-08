@@ -40,7 +40,7 @@ async function list(status = 'all') {
   const response = await SELF.fetch(origin + admin + '?status=' + status, { headers: { cookie } });
   expect(response.status).toBe(200);
   return (await response.json<{ codes: Array<{ id: string; codeHint: string; status: string; expiresAt: number | null;
-    reviewedAt: number | null; placement: string; linkUrl: string | null }> }>()).codes;
+    reviewedAt: number | null; placement: string; linkUrl: string | null; hasImage: boolean }> }>()).codes;
 }
 
 async function approveCode(code: string) {
@@ -51,26 +51,62 @@ async function approveCode(code: string) {
   return record!;
 }
 
-it('顶部投稿无需图片，固定赞助位仍须提供图片', async () => {
+it('顶部轮播只收标题和链接：无需图片、传图被忽略，历史图片不再提供', async () => {
   const generated = await post(admin, { action: 'create', quantity: 2, duration: 1, unit: 'days', placement: 'choose' }, cookie);
   const { codes } = await generated.json<{ codes: string[] }>();
-  const submitWithoutImage = (code: string, placementType: string) => {
-    const form = new FormData();
-    form.set('code', code);
-    form.set('title', '文字推广');
-    form.set('placementType', placementType);
-    return post('/api/sponsors/redeem', form);
+  const erase = async () => {
+    for (const code of codes) {
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+      const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+      await env.DB.prepare('DELETE FROM sponsor_ads WHERE code_hash = ?').bind(hex).run();
+    }
   };
-  expect((await submitWithoutImage(codes[0], 'fixed')).status).toBe(400);
-  const result = await submitWithoutImage(codes[0], 'carousel');
-  expect(result.status).toBe(201);
-  expect(await result.json()).toMatchObject({ placement: 'carousel', status: 'pending' });
-  const record = await approveCode(codes[0]);
-  expect((await SELF.fetch(origin + '/api/sponsors/image/' + record.id)).status).toBe(404);
-  for (const code of codes) {
-    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
-    const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
-    await env.DB.prepare('DELETE FROM sponsor_ads WHERE code_hash = ?').bind(hex).run();
+  try {
+    const submitWithoutImage = (code: string, placementType: string) => {
+      const form = new FormData();
+      form.set('code', code);
+      form.set('title', '文字推广');
+      form.set('placementType', placementType);
+      return post('/api/sponsors/redeem', form);
+    };
+    expect((await submitWithoutImage(codes[0], 'fixed')).status).toBe(400);
+    const result = await submitWithoutImage(codes[0], 'carousel');
+    expect(result.status).toBe(201);
+    expect(await result.json()).toMatchObject({ placement: 'carousel', status: 'pending' });
+    const record = await approveCode(codes[0]);
+    expect((await SELF.fetch(origin + '/api/sponsors/image/' + record.id)).status).toBe(404);
+
+    // 轮播投稿即使附带图片也不保存、不对外提供。
+    expect((await publish(codes[1], '带图轮播', pngBytes(), 'carousel')).status).toBe(201);
+    const withImage = await approveCode(codes[1]);
+    const imageColumns = () => env.DB.prepare('SELECT image_type, image_key, image FROM sponsor_ads WHERE id = ?')
+      .bind(withImage.id).first<{ image_type: string | null; image_key: string | null; image: ArrayBuffer | null }>();
+    const active = async () => (await list('active')).find(item => item.id === withImage.id)!;
+    expect(await imageColumns()).toEqual({ image_type: null, image_key: null, image: null });
+    expect((await active()).hasImage).toBeFalsy();
+    expect((await SELF.fetch(origin + '/api/sponsors/image/' + withImage.id)).status).toBe(404);
+    expect((await SELF.fetch(origin + admin + '/image/' + withImage.id, { headers: { cookie } })).status).toBe(404);
+
+    // 历史数据里残留的轮播图片不再提供，管理员编辑后一并清除。
+    await env.DB.batch([
+      env.DB.prepare('UPDATE sponsor_ads SET image_type = ?, image_key = ?, image = ? WHERE id = ?')
+        .bind('image/png', crypto.randomUUID(), pngBytes().buffer, withImage.id),
+      env.DB.prepare('INSERT INTO sponsor_image_parts(sponsor_id, part, content) VALUES (?, 0, ?)').bind(withImage.id, pngBytes().buffer),
+    ]);
+    expect((await active()).hasImage).toBeFalsy();
+    expect((await SELF.fetch(origin + '/api/sponsors/image/' + withImage.id)).status).toBe(404);
+    expect((await SELF.fetch(origin + admin + '/image/' + withImage.id, { headers: { cookie } })).status).toBe(404);
+    const edit = new FormData();
+    edit.set('title', '轮播新标题');
+    edit.set('linkUrl', '');
+    edit.set('image', new File([pngBytes()], 'legacy.png', { type: 'image/png' }));
+    expect((await post(admin + '/content/' + withImage.id, edit, cookie)).status).toBe(200);
+    expect(await imageColumns()).toEqual({ image_type: null, image_key: null, image: null });
+    expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM sponsor_image_parts WHERE sponsor_id = ?').bind(withImage.id).first('count')).toBe(0);
+    expect(await active()).toMatchObject({ title: '轮播新标题' });
+    expect((await active()).hasImage).toBeFalsy();
+  } finally {
+    await erase();
   }
 });
 
@@ -84,7 +120,7 @@ it('生成与管理仅限已登录管理员，拒绝越界数量及跨站提交'
 });
 
 it('授权码仅可投稿一次，审批前不公开，审批通过后才开始有效期', async () => {
-  const generated = await post(admin, { action: 'create', quantity: 4, duration: 2, unit: 'days' }, cookie);
+  const generated = await post(admin, { action: 'create', quantity: 4, duration: 2, unit: 'days', placement: 'fixed-1' }, cookie);
   expect(generated.status).toBe(201);
   const { codes } = await generated.json<{ codes: string[] }>();
   expect(new Set(codes).size).toBe(4);
@@ -134,7 +170,7 @@ it('授权码仅可投稿一次，审批前不公开，审批通过后才开始�
   expect(reviewedAt).not.toBeNull();
   expect(expiresAt).toBe(reviewedAt! + 2 * 86_400_000);
   expect(await check(codes[0])).toMatchObject({ status: 'active', expiresAt });
-  expect(await publicList()).toEqual({ enabled: true, ads: [{ id: first.id, title, expiresAt, placement: 'carousel', linkUrl }] });
+  expect(await publicList()).toEqual({ enabled: true, ads: [{ id: first.id, title, expiresAt, placement: 'fixed-1', linkUrl }] });
   const publicImage = await getImage(first.id);
   expect(publicImage.headers.get('Content-Type')).toBe('image/png');
   expect(new Uint8Array(await publicImage.arrayBuffer())).toEqual(Uint8Array.from(atob(image), char => char.charCodeAt(0)));
@@ -149,12 +185,12 @@ it('授权码仅可投稿一次，审批前不公开，审批通过后才开始�
   expect((await post(admin, { action: 'revoke', id: second.id }, cookie)).status).toBe(200);
   expect((await getImage(second.id)).status).toBe(404);
   expect(await check(codes[1])).toMatchObject({ status: 'revoked' });
-  expect((await publish(codes[2], title)).status).toBe(201);
+  expect((await publish(codes[2], title, pngBytes(), 'fixed')).status).toBe(201);
   const third = await approveCode(codes[2]);
   expect((await post(admin, { action: 'delete', id: third.id }, cookie)).status).toBe(200);
   expect((await post('/api/sponsors/check', { code: codes[2] })).status).toBe(404);
   expect((await getImage(third.id)).status).toBe(404);
-  expect((await publish(codes[3], title)).status).toBe(201);
+  expect((await publish(codes[3], title, pngBytes(), 'fixed')).status).toBe(201);
   const [rejected] = await list('pending');
   expect(await (await post(admin, { action: 'reject', id: rejected.id }, cookie)).json()).toEqual({ status: 'rejected', expiresAt: null });
   expect(await check(codes[3])).toMatchObject({ status: 'rejected', expiresAt: null });

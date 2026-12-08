@@ -837,6 +837,10 @@ function openSponsorRecord(code, enabled, edit) {
   sponsorEditForm.reset();
   sponsorEditForm.elements.title.value = code.title || '';
   sponsorEditForm.elements.linkUrl.value = code.linkUrl || '';
+  // 顶部轮播只展示标题和链接，编辑时不再提供图片上传。
+  const carousel = code.placement === 'carousel';
+  $('#sponsorEditImageField').hidden = carousel;
+  $('#sponsorEditImageNote').hidden = !carousel;
   sponsorEditError.hidden = true;
   sponsorEditForm.hidden = true;
   $('#sponsorRecordDetails').hidden = false;
@@ -874,7 +878,7 @@ sponsorEditForm.addEventListener('submit', async event => {
   const payload = new FormData();
   payload.set('title', title.value);
   payload.set('linkUrl', linkUrl.value);
-  if (image.files[0]) payload.set('image', image.files[0]);
+  if (image.files[0] && selectedSponsor.placement !== 'carousel') payload.set('image', image.files[0]);
   const controls = sponsorEditForm.querySelectorAll('fieldset, button');
   const save = sponsorEditForm.querySelector('[type=submit]');
   sponsorEditForm.setAttribute('aria-busy', 'true');
@@ -964,7 +968,7 @@ async function loadSponsors() {
 
     const contentCol = document.createElement('div');
     contentCol.className = 'sponsor-col-content';
-    if (code.redeemedAt != null) {
+    if (code.hasImage) {
       const preview = sponsorPreviewLink('大图', sponsorImagePath(code.id));
       preview.className = 'sponsor-thumb-link';
       preview.title = '点击查看原图';
