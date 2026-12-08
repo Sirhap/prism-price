@@ -13,9 +13,13 @@ const VISIBLE_OFFER_BONUS = `MAX((SELECT bonus FROM recommended_shops WHERE shop
 
 /** Score an existing group preview using the recommended_shops CTE. */
 export function storedOfferBonus(previewSql: string): string {
-  return `COALESCE((SELECT MAX(r.bonus)
+  const bonus = `COALESCE((SELECT MAX(r.bonus)
     FROM json_each(CASE WHEN json_valid(${previewSql}) THEN ${previewSql} ELSE '[]' END) preview
     JOIN recommended_shops r ON r.shop_id = json_extract(preview.value, '$.shopId')), 0)`;
+  // JSON escapes can encode an ID differently, so those previews require a full parse.
+  return `CASE WHEN instr(${previewSql}, char(92)) = 0 AND NOT EXISTS (
+    SELECT 1 FROM recommended_shops r WHERE instr(${previewSql}, json_quote(r.shop_id)) > 0
+  ) THEN 0 ELSE ${bonus} END`;
 }
 
 export function stockCatalogWindowStart(time: number): number {

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { handleApiRequest } from "../src/routes/api";
 import { handleCatalogSeo } from "../src/routes/catalogSeo";
 import { publicCacheKey } from "../src/cache/publicResponseCache";
+import { storedOfferBonus } from "../src/routes/productStockFilter";
 
 beforeAll(async () => { await applyD1Migrations(env.DB, env.TEST_MIGRATIONS); });
 afterEach(() => { vi.useRealTimers(); });
@@ -45,6 +46,32 @@ async function warnings(query: string) {
   expect(offers.every((offer) => offer.stockWarningDay === undefined)).toBe(true);
   return offers.filter((offer) => offer.longTermOutOfStock).map((offer) => offer.id);
 }
+
+it("推荐店铺快速筛选保留转义、旧数据及多家店铺的评分", async () => {
+  const cases: Array<[string | null, string[], number]> = [
+    ['[{"shopId":"normal"},{"shopId":"other"}]', ["missing"], 0],
+    ['[{"shopId":"normal"},{"shopId":"other"}]', ["other", "normal"], 4],
+    ['[{"shopId":"normal"}]', ["normal", "other"], 4],
+    ['[{"shopId":"\\u4e2d\\u6587"}]', ["中文"], 4],
+    ['[{"shopId":"shop\\\"name"}]', ['shop"name'], 4],
+    ['[{"shopId":"shop\\\\name"}]', ['shop\\name'], 4],
+    ['[{"shopId":"normal","note":"other"}]', ["other"], 0],
+    ['[{"shopId":null}]', ["other"], 0],
+    ['not-json', ["other"], 0],
+    [null, ["other"], 0],
+  ];
+  for (const [preview, ranked, expected] of cases) {
+    const row = await env.DB.prepare(`WITH recommended_shops AS (
+      SELECT value AS shop_id, 4.0 / (1.0 + key * 0.1) AS bonus FROM json_each(?)
+    ), source AS (SELECT ? AS preview)
+    SELECT ${storedOfferBonus("preview")} AS actual,
+      COALESCE((SELECT MAX(r.bonus)
+        FROM json_each(CASE WHEN json_valid(preview) THEN preview ELSE '[]' END) p
+        JOIN recommended_shops r ON r.shop_id = json_extract(p.value, '$.shopId')), 0) AS previous
+    FROM source`).bind(JSON.stringify(ranked), preview).first<{ actual: number; previous: number }>();
+    expect(row).toEqual({ actual: expected, previous: expected });
+  }
+});
 
 it("连续三个北京时间日期才标记，未变快照也计数，标签只作用于缺货报价且补货即移除", async () => {
   const shop = "steady-stock";
