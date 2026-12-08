@@ -5,6 +5,7 @@ import { handleApiRequest, handleGetProducts } from "../src/routes/api";
 import references from "./fixtures/read-budget-reference.json";
 import { observeD1 } from "../src/observability/d1Metrics";
 import { PUBLIC_PRODUCT_RESULT_LIMIT } from "../src/routes/search";
+import { resolveProductStockFilter } from "../src/routes/productStockFilter";
 
 beforeAll(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
@@ -27,6 +28,41 @@ beforeAll(async () => {
   await env.DB.prepare(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<18000)
     INSERT INTO offers (id,shop_id,group_key,raw_name,clean_name,brand_group,price,item_url,updated_at)
     SELECT 'o-'||x,'s-'||(1+x%1000),'g-'||(1+x%6000),'基准商品','基准商品','Codex',10,'https://bench.example/item/'||x,'2026-11-12' FROM n`).run();
+});
+
+it("缺货候选查询只读取覆盖索引和店铺表", async () => {
+  const stock = await resolveProductStockFilter(env.DB, true);
+  expect(stock).not.toBeNull();
+  const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${stock!.hiddenOffersSql}`)
+    .bind(...stock!.params).all<{ detail: string }>();
+  expect(results.some(row => row.detail.includes("USING COVERING INDEX idx_offers_zero_stock_cover"))).toBe(true);
+});
+
+it("自托管静态页复用 IP 封禁名单，后台操作立即生效", async () => {
+  const { default: worker } = await import("../deploy/huoshan/entry");
+  const { setCrawlerBlock } = await import("../src/routes/crawlerAccess");
+  const { createExecutionContext, waitOnExecutionContext } = await import("cloudflare:test");
+  const ip = "192.0.2.211";
+  const read = async (path: string, clientIp = ip) => {
+    const measured = observeD1(env.DB);
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(new Request(`https://self-hosted-crawler.example${path}`, {
+      headers: { "User-Agent": "Mozilla/5.0", "CF-Connecting-IP": clientIp },
+    }), { ...env, DB: measured.db, SERVER_CRON_SECRET: "test" }, ctx);
+    await waitOnExecutionContext(ctx);
+    return { status: response.status, queries: measured.cost.queries };
+  };
+
+  expect(await read("/about/")).toEqual({ status: 200, queries: 1 });
+  expect(await read("/robots.txt", "192.0.2.212")).toEqual({ status: 200, queries: 0 });
+  await setCrawlerBlock(env.DB, ip, true);
+  try {
+    expect((await read("/about/")).status).toBe(500);
+    expect(await read("/about/", "192.0.2.212")).toEqual({ status: 200, queries: 0 });
+  } finally {
+    await setCrawlerBlock(env.DB, ip, false);
+  }
+  expect((await read("/about/")).status).toBe(200);
 });
 
 it("6000商品组冷查询扫描预算与原实现对照", async () => {

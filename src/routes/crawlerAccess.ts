@@ -9,6 +9,30 @@ const SEARCH_INDEX_AGENTS = new Set([
   'yisouspider', 'applebot', 'duckduckbot', 'slurp', 'yandexbot',
 ]);
 
+const LOCAL_BLOCKLIST_TTL_MS = 30_000;
+let useLocalBlocklist = false;
+let blocklistRevision = 0;
+let localBlocklist: { ips: Set<string>; expiresAt: number } | undefined;
+
+/** A single self-hosted worker can share plain IP data across requests. */
+export function enableLocalCrawlerBlocklist(): void {
+  useLocalBlocklist = true;
+}
+
+async function isBlockedIp(db: D1Database, ip: string): Promise<boolean> {
+  if (!useLocalBlocklist) {
+    return !!await db.prepare('SELECT 1 FROM crawler_blocked_ips WHERE ip = ?').bind(ip).first();
+  }
+  const now = Date.now();
+  if (localBlocklist && now < localBlocklist.expiresAt) return localBlocklist.ips.has(ip);
+  const revision = blocklistRevision;
+  const { results } = await db.prepare('SELECT ip FROM crawler_blocked_ips').all<{ ip: string }>();
+  const ips = new Set(results.map(row => row.ip));
+  // A refresh started before an admin change must never republish the old list.
+  if (revision === blocklistRevision) localBlocklist = { ips, expiresAt: now + LOCAL_BLOCKLIST_TTL_MS };
+  return ips.has(ip);
+}
+
 export function normalizeCrawlerIp(value: string): string {
   const ip = value.trim();
   if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
@@ -82,7 +106,7 @@ export async function checkCrawlerAccess(
   let blocked = isCrawler && path !== '/robots.txt' && !(isRead && indexable && isSearchIndexAgent(userAgent));
   if (!blocked && ip) {
     try {
-      blocked = !!await db.prepare('SELECT 1 FROM crawler_blocked_ips WHERE ip = ?').bind(ip).first();
+      blocked = await isBlockedIp(db, ip);
     } catch (error) {
       if (!(error instanceof Error && error.message.includes('no such table'))) {
         console.warn('crawler_blocklist_unavailable', error);
@@ -138,4 +162,6 @@ export async function setCrawlerBlock(db: D1Database, ip: string, blocked: boole
   } else {
     await db.prepare('DELETE FROM crawler_blocked_ips WHERE ip = ?').bind(ip).run();
   }
+  blocklistRevision += 1;
+  localBlocklist = undefined;
 }

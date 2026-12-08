@@ -4,9 +4,11 @@ import { runSyncBatch } from "../../src/collector/scheduler";
 import { createMemoryCache } from "./memory-cache";
 import { createProductStatsMemo } from "./product-stats-memo";
 import { configureLocalProductStatsMemo } from "../../src/routes/productStats";
+import { enableLocalCrawlerBlocklist } from "../../src/routes/crawlerAccess";
 
 configureLocalResponseStore(createMemoryCache());
 configureLocalProductStatsMemo(createProductStatsMemo());
+enableLocalCrawlerBlocklist();
 
 type ServerEnv = Env & { SERVER_CRON_SECRET: string };
 
