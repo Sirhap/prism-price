@@ -390,6 +390,68 @@ it('总开关仅管理员可改，关闭时停止公开展示和核销，重新�
   expect(await (await post('/api/sponsors/check', { code: activeCode })).json()).toMatchObject({ status: 'active', expiresAt: active.expiresAt });
 });
 
+it('曝光与点击按访客按天去重上报，管理员可看到单条与汇总统计', async () => {
+  const generated = await post(admin, { action: 'create', placement: 'fixed-2', quantity: 1, duration: 1, unit: 'days' }, cookie);
+  const { codes: [code] } = await generated.json<{ codes: string[] }>();
+  expect((await publish(code, '统计验证')).status).toBe(201);
+  const record = await approveCode(code);
+  const beacon = (body: unknown, source = origin) => SELF.fetch(origin + '/api/sponsors/events', {
+    method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8', origin: source }, body: JSON.stringify(body),
+  });
+  const events = [{ id: record.id, kind: 'impression' }, { id: record.id, kind: 'click' }];
+  expect((await beacon({ visitor: 'visitor-alpha', events })).status).toBe(204);
+  expect((await beacon({ visitor: 'visitor-alpha', events })).status).toBe(204);
+  expect((await beacon({ visitor: 'visitor-beta', events: [events[0]] })).status).toBe(204);
+  expect((await beacon({ visitor: 'visitor-alpha', events }, 'https://elsewhere.test')).status).toBe(403);
+  expect((await beacon({ visitor: 'visitor-alpha', events: [{ id: record.id, kind: 'other' }] })).status).toBe(400);
+  expect((await beacon({ visitor: 'short', events })).status).toBe(400);
+  const stats = (await (await SELF.fetch(origin + admin + '?status=active', { headers: { cookie } })).json<{
+    codes: Array<{ id: string; impressions: number; clicks: number }>; stats: { impressions: number; clicks: number };
+  }>());
+  expect(stats.codes.find(item => item.id === record.id)).toMatchObject({ impressions: 2, clicks: 1 });
+  expect(stats.stats.impressions).toBeGreaterThanOrEqual(2);
+  expect(stats.stats.clicks).toBeGreaterThanOrEqual(1);
+  expect((await post(admin, { action: 'delete', id: record.id }, cookie)).status).toBe(200);
+  expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM sponsor_events WHERE sponsor_id = ?').bind(record.id).first('count')).toBe(0);
+});
+
+it('已提交赞助可凭授权码自助修改标题、链接与图片，且不能改投放位置', async () => {
+  const generated = await post(admin, { action: 'create', placement: 'fixed-1', quantity: 1, duration: 2, unit: 'days' }, cookie);
+  const { codes: [code] } = await generated.json<{ codes: string[] }>();
+  expect((await publish(code, '原始标题', pngBytes(), undefined, 'https://example.test/a')).status).toBe(201);
+  const record = await approveCode(code);
+  const update = (title: string, linkUrl = '', bytes?: Uint8Array<ArrayBuffer>, source = origin) => {
+    const form = new FormData();
+    form.set('code', code);
+    form.set('title', title);
+    form.set('linkUrl', linkUrl);
+    if (bytes) form.set('image', new File([bytes], 'edit.png', { type: 'image/png' }));
+    return post('/api/sponsors/update', form, '', source);
+  };
+  const publicImage = async () =>
+    new Uint8Array(await (await SELF.fetch(origin + '/api/sponsors/image/' + record.id)).arrayBuffer());
+
+  expect((await update('跨站', '', undefined, 'https://elsewhere.test')).status).toBe(403);
+  expect((await update('新标题', 'https://example.test/b')).status).toBe(200);
+  expect(await (await post('/api/sponsors/check', { code })).json())
+    .toMatchObject({ title: '新标题', linkUrl: 'https://example.test/b', placement: 'fixed-1' });
+  expect(await publicImage()).toEqual(pngBytes());
+
+  const replacement = new Uint8Array([...pngBytes(), 1]);
+  expect((await update('换图标题', 'https://example.test/c', replacement)).status).toBe(200);
+  expect(await publicImage()).toEqual(replacement);
+
+  const [unusedCode] = (await (await post(admin, { action: 'create', placement: 'fixed-2', quantity: 1, duration: 1, unit: 'days' }, cookie))
+    .json<{ codes: string[] }>()).codes;
+  const unused = new FormData();
+  unused.set('code', unusedCode);
+  unused.set('title', '未提交');
+  expect((await post('/api/sponsors/update', unused)).status).toBe(409);
+  expect((await post(admin, { action: 'revoke', id: record.id }, cookie)).status).toBe(200);
+  expect((await update('已作废')).status).toBe(409);
+  expect((await post(admin, { action: 'delete', id: record.id }, cookie)).status).toBe(200);
+});
+
 it('自动审批默认关闭，可独立启用，轮播满位时并发投稿不会超限', async () => {
   const toggle = (autoApprove: unknown, session = cookie) => post(admin, { action: 'set-auto-approve', autoApprove }, session);
   const settings = async () => (await SELF.fetch(origin + admin, { headers: { cookie } })).json();

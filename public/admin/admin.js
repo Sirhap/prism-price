@@ -793,6 +793,8 @@ const sponsorPlacement = code => code.placementChoice && code.redeemedAt == null
 const sponsorStatus = (code, enabled) => code.status === 'active' && !enabled
   ? '已使用 · 暂停展示' : sponsorStatuses[code.status];
 const sponsorDuration = code => code.duration + (code.unit === 'days' ? ' 天' : ' 个月');
+const sponsorCtr = code => Number(code.impressions) > 0
+  ? `${(Number(code.clicks) / Number(code.impressions) * 100).toFixed(1)}%` : '—';
 
 function showSponsorImage(url) {
   if (sponsorImageObjectUrl) URL.revokeObjectURL(sponsorImageObjectUrl);
@@ -822,6 +824,11 @@ function openSponsorRecord(code, enabled, edit) {
     ['标题', code.title || '—'], ['跳转链接', link],
     ['授权码尾号', '…' + code.codeHint], ['状态', sponsorStatus(code, enabled)],
     ['投放位置', sponsorPlacement(code)], ['时长', sponsorDuration(code)],
+    ...(code.redeemedAt != null ? [
+      ['曝光量', `${Number(code.impressions || 0).toLocaleString()} 次`],
+      ['点击量', `${Number(code.clicks || 0).toLocaleString()} 次`],
+      ['点击转化率', sponsorCtr(code)],
+    ] : []),
     ['生成时间', sponsorTime(code.createdAt)], ['提交时间', sponsorTime(code.redeemedAt)],
     ['审批时间', sponsorTime(code.reviewedAt)], ['到期时间', sponsorTime(code.expiresAt)],
     ['作废时间', sponsorTime(code.revokedAt)],
@@ -935,6 +942,15 @@ async function loadSponsors() {
     badge.append(sponsorPlacements[slot.placement], count);
     return badge;
   }));
+  const stats = data.stats || {};
+  const impressions = Number(stats.impressions || 0);
+  const clicks = Number(stats.clicks || 0);
+  renderMiniStats($('#sponsorStats'), [
+    ['总曝光', `${impressions.toLocaleString()} 次`],
+    ['总点击', `${clicks.toLocaleString()} 次`],
+    ['点击转化率', impressions > 0 ? `${(clicks / impressions * 100).toFixed(1)}%` : '—'],
+    ['有曝光广告', `${Number(stats.ads || 0).toLocaleString()} 条`],
+  ]);
   if (!data.codes.length) {
     const empty = document.createElement('p');
     empty.className = 'muted';
@@ -1012,6 +1028,11 @@ async function loadSponsors() {
       ...(code.redeemedAt != null ? [['提交', sponsorTime(code.redeemedAt)]] : []),
       ...(code.reviewedAt != null ? [['审批', sponsorTime(code.reviewedAt)]] : []),
       ...(code.expiresAt != null ? [['到期', sponsorTime(code.expiresAt)]] : []),
+      ...(code.redeemedAt != null ? [
+        ['曝光', `${Number(code.impressions || 0).toLocaleString()} 次`],
+        ['点击', `${Number(code.clicks || 0).toLocaleString()} 次`],
+        ['转化', sponsorCtr(code)],
+      ] : []),
     ];
     for (const [label, value] of timePairs) {
       const line = document.createElement('div');

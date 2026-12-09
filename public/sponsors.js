@@ -32,9 +32,63 @@
   const openCrop = document.querySelector('#sponsorOpenCrop');
   const restoreOriginal = document.querySelector('#sponsorRestoreOriginal');
   const placementControls = [...form.querySelectorAll('[name="placementType"]')];
+  const placementFieldset = placementControls[0].closest('fieldset');
   const imageField = document.querySelector('#sponsorImageField');
+  const editSubmitted = document.querySelector('#sponsorEditSubmitted');
+  const cancelEdit = document.querySelector('#sponsorCancelEdit');
   const cardRequests = new WeakMap();
   const maxImageSize = 5 * 1024 * 1024;
+  const visitorKey = 'prism:sponsor-visitor';
+  const seenImpressions = new Set();
+  const pendingEvents = [];
+  let flushTimer;
+
+  /* 曝光/点击统计：匿名访客标识只存本地，按天去重；上报失败不影响前台展示。 */
+  function visitor() {
+    try {
+      let id = localStorage.getItem(visitorKey);
+      if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+        id = crypto.randomUUID().replace(/-/g, '');
+        localStorage.setItem(visitorKey, id);
+      }
+      return id;
+    } catch {
+      return crypto.randomUUID().replace(/-/g, '');
+    }
+  }
+
+  function flushEvents() {
+    clearTimeout(flushTimer);
+    if (!pendingEvents.length) return;
+    const body = JSON.stringify({ visitor: visitor(), events: pendingEvents.splice(0) });
+    const beacon = typeof navigator.sendBeacon === 'function'
+      ? navigator.sendBeacon('/api/sponsors/events', new Blob([body], { type: 'text/plain;charset=UTF-8' }))
+      : false;
+    if (!beacon) {
+      fetch('/api/sponsors/events', {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body, keepalive: true,
+      }).catch(() => {});
+    }
+  }
+
+  function track(id, kind) {
+    if (!id) return;
+    if (kind === 'impression') {
+      if (seenImpressions.has(id)) return;
+      seenImpressions.add(id);
+    }
+    pendingEvents.push({ id, kind });
+    if (kind === 'click') {
+      flushEvents();
+      return;
+    }
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(flushEvents, 600);
+  }
+
+  window.addEventListener('pagehide', flushEvents);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushEvents(); });
+
   let ads = [];
   let stripIndex = 0;
   let expiryTimer;
@@ -43,6 +97,8 @@
   let fixedOrder = [];
   let requestVersion = 0;
   let enabled = false;
+  let checkedAd = null;
+  let editing = false;
   let imageUrl;
   let imageReady;
   let croppedUrl;
@@ -80,11 +136,13 @@
         link = document.createElement('a');
         link.target = '_blank';
         link.rel = 'sponsored noopener noreferrer';
+        link.addEventListener('click', () => track(link.dataset.sponsorId, 'click'));
         caption.append(link);
       }
       const href = safeUrl(ad.linkUrl);
       if (href) link.href = href;
       else link.removeAttribute('href');
+      link.dataset.sponsorId = href ? ad.id : '';
       link.textContent = ad.title;
       caption.title = ad.title;
     };
@@ -111,6 +169,7 @@
       return;
     }
     strip.hidden = false;
+    if (!document.hidden) track(ad.id, 'impression');
     const href = safeUrl(ad.linkUrl);
     if (href) stripLink.href = href;
     else stripLink.removeAttribute('href');
@@ -155,13 +214,17 @@
       [newcomers[i], newcomers[j]] = [newcomers[j], newcomers[i]];
     }
     fixedOrder.push(...newcomers);
+    const shownFixed = [];
     for (const slot of fixedSlots) {
       const ad = adsById.get(fixedOrder[available.indexOf(slot)]);
       slot.hidden = !ad;
       renderAd(slot.querySelector('figure'), ad);
+      if (ad) shownFixed.push(ad.id);
     }
     fixedLayout.hidden = available.length === 0;
     rail.hidden = !enabled || !wide.matches || fixedLayout.hidden;
+    // 固定位仅在桌面三栏实际可见时计入曝光，避免把隐藏内容算作展示。
+    if (!rail.hidden && !document.hidden) for (const id of shownFixed) track(id, 'impression');
     if (!ads.length) return;
     const nextExpiry = ads.reduce((earliest, ad) => Math.min(earliest, ad.expiresAt), Infinity);
     expiryTimer = setTimeout(render, Math.min(nextExpiry - now + 50, 2_147_483_647));
@@ -218,6 +281,45 @@
     for (const radio of placementControls) radio.disabled = false;
   }
 
+  /** 已提交的赞助可凭授权码自助修改标题、链接与图片，但不能再改投放位置。 */
+  function startEdit() {
+    if (!checkedAd) return;
+    editing = true;
+    form.elements.title.value = checkedAd.title || '';
+    if (linkInput) linkInput.value = checkedAd.linkUrl || '';
+    form.elements.image.value = '';
+    clearPreview();
+    placementFieldset.hidden = true;
+    for (const radio of placementControls) radio.disabled = true;
+    form.elements.image.required = false;
+    imageField.hidden = checkedAd.placement === 'carousel';
+    form.elements.code.readOnly = true;
+    editSubmitted.hidden = true;
+    cancelEdit.hidden = false;
+    publish.removeAttribute('data-i18n');
+    publish.textContent = wording('保存修改', 'Save changes');
+    show(wording('正在修改已提交内容', 'Editing submitted content'));
+  }
+
+  function exitEdit() {
+    editing = false;
+    checkedAd = null;
+    placementFieldset.hidden = false;
+    resetPlacement();
+    form.elements.code.readOnly = false;
+    form.elements.title.value = '';
+    if (linkInput) linkInput.value = '';
+    form.elements.image.value = '';
+    form.elements.image.required = false;
+    clearPreview();
+    cancelEdit.hidden = true;
+    editSubmitted.hidden = true;
+    publish.setAttribute('data-i18n', 'home.sponsorPublish');
+    publish.textContent = wording('提交审批', 'Submit for review');
+    updatePlacement();
+    show('');
+  }
+
   function updatePlacement() {
     const fixed = form.elements.placementType.value === 'fixed';
     imageField.hidden = !fixed;
@@ -264,7 +366,16 @@
 
   for (const entry of entries) entry.addEventListener('click', () => { if (enabled) dialog.showModal(); });
   form.querySelector('[data-sponsor-close]').addEventListener('click', () => dialog.close());
-  form.elements.code.addEventListener('input', () => { resetPlacement(); show(''); });
+  dialog.addEventListener('close', exitEdit);
+  editSubmitted.addEventListener('click', startEdit);
+  cancelEdit.addEventListener('click', exitEdit);
+  form.elements.code.addEventListener('input', () => {
+    if (editing) exitEdit();
+    checkedAd = null;
+    editSubmitted.hidden = true;
+    resetPlacement();
+    show('');
+  });
   for (const radio of placementControls) radio.addEventListener('change', updatePlacement);
   form.elements.image.addEventListener('change', () => {
     clearPreview();
@@ -296,6 +407,10 @@
     });
   });
   if (strip) {
+    stripLink.addEventListener('click', () => {
+      const ad = carouselAds()[stripIndex];
+      if (ad && stripLink.hasAttribute('href')) track(ad.id, 'click');
+    });
     for (const step of stripSteps) step.addEventListener('click', () => {
       if (ads.length < 2) return;
       stripIndex = (stripIndex + Number(step.dataset.sponsorStep) + ads.length) % ads.length;
@@ -310,9 +425,15 @@
     strip.addEventListener('focusout', () => setTimeout(resume, 0));
   }
   reducedMotion.addEventListener('change', () => { clearTimeout(stripTimer); renderStrip(); scheduleStripRotation(); render(); });
-  window.addEventListener('prism:langchange', () => { render(); updatePreview(); });
+  window.addEventListener('prism:langchange', () => {
+    render();
+    updatePreview();
+    if (editing) publish.textContent = wording('保存修改', 'Save changes');
+  });
   check.addEventListener('click', () => {
-    if (!form.elements.code.reportValidity()) return;
+    if (editing || !form.elements.code.reportValidity()) return;
+    checkedAd = null;
+    editSubmitted.hidden = true;
     run(async () => {
       const requestedCode = form.elements.code.value;
       const data = await request('check', { code: requestedCode });
@@ -339,6 +460,9 @@
         expired: wording('已到期', 'Expired'),
         revoked: wording('已作废', 'Revoked'),
       };
+      checkedAd = data.status === 'pending' || data.status === 'active'
+        ? { ...data, code: requestedCode.trim().toUpperCase() } : null;
+      editSubmitted.hidden = !checkedAd;
       show(`${labels[data.status]} · ${placement}` + (data.expiresAt ? wording(` · 到期：${time(data.expiresAt)}（北京时间）`, ` · Expiry: ${time(data.expiresAt)} (Beijing time)`) : ''));
     });
   });
@@ -347,6 +471,26 @@
     if (publish.disabled) return;
     run(async () => {
       const file = form.elements.image.files[0];
+      if (editing) {
+        if (!checkedAd) return;
+        const payload = new FormData();
+        payload.set('code', checkedAd.code);
+        payload.set('title', form.elements.title.value);
+        if (linkInput) payload.set('linkUrl', linkInput.value.trim());
+        if (file) {
+          if (file.size > maxImageSize) throw new Error(wording('请选择不超过 5 MB 的图片', 'Choose an image up to 5 MB'));
+          if (!imageReady || !await imageReady || file !== form.elements.image.files[0]) {
+            throw new Error(wording('请先选择可预览的图片', 'Choose a valid image first'));
+          }
+          payload.set('image', croppedFile || file);
+        }
+        await request('update', payload);
+        form.elements.image.value = '';
+        clearPreview();
+        show(wording('已保存修改', 'Changes saved'));
+        await refresh();
+        return;
+      }
       const payload = new FormData();
       for (const name of ['code', 'title', 'placementType']) payload.set(name, form.elements[name].value);
       if (linkInput) payload.set('linkUrl', linkInput.value.trim());

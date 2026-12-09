@@ -107,6 +107,8 @@
     "home.sponsorCropCancel": "Cancel",
     "home.sponsorCropApply": "Apply crop",
     "home.sponsorPublish": "Submit for review",
+    "home.sponsorEditSubmitted": "Edit submitted content",
+    "home.sponsorCancelEdit": "Cancel edit",
     "home.shopSystemLabel": "Store Platform",
     "home.shopAllSystems": "All Platforms",
     "home.shopBrandLabel": "Main Brands",

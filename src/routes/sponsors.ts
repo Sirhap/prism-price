@@ -17,6 +17,8 @@ const autoApproveSql = '(SELECT sponsors_auto_approve FROM admin_settings WHERE 
 const activeSql = "revoked_at IS NULL AND redeemed_at IS NOT NULL AND review_status = 'approved' AND expires_at > ?";
 const carouselHasRoomSql = `(SELECT COUNT(*) FROM sponsor_ads WHERE placement = 'carousel' AND ${activeSql}) < ?`;
 const sponsorDisabledMessage = '赞助推广已关闭';
+/** 统计口径按北京时间自然日切分。 */
+const beijingDay = (now: number) => new Date(now + 8 * 3_600_000).toISOString().slice(0, 10);
 async function sponsorsEnabled(db: D1Database): Promise<boolean> {
   return (await db.prepare('SELECT sponsors_enabled FROM admin_settings WHERE id = 1').first<number>('sponsors_enabled')) === 1;
 }
@@ -176,6 +178,42 @@ async function sponsorImage(db: D1Database, id: string, method: string, adminPre
   } });
 }
 
+/**
+ * 前端以同源 beacon 上报曝光与点击：按匿名访客 + 北京时间自然日去重，
+ * 并且只接受当前仍在投放的赞助，避免历史或伪造编号污染统计。
+ */
+async function recordSponsorEvents(request: Request, db: D1Database, now: number): Promise<Response> {
+  if (request.method !== 'POST') return failure('请求方法无效', 405);
+  if (request.headers.get('Origin') !== new URL(request.url).origin) return failure('请求来源不匹配', 403);
+  const contentType = request.headers.get('Content-Type') || '';
+  if (!/^(application\/json|text\/plain)(?:\s*;|$)/i.test(contentType)) return failure('请求格式错误');
+  const bytes = await readBoundedBody(request, 4096);
+  if (!bytes) return failure('请求格式错误');
+  let payload: unknown;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return failure('请求格式错误');
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return failure('请求格式错误');
+  const { visitor, events } = payload as { visitor?: unknown; events?: unknown };
+  if (typeof visitor !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(visitor)) return failure('访客标识无效');
+  if (!Array.isArray(events) || events.length < 1 || events.length > 20) return failure('上报事件无效');
+  const day = beijingDay(now);
+  const insert = db.prepare(`INSERT OR IGNORE INTO sponsor_events(sponsor_id, kind, day, visitor, created_at)
+    SELECT id, ?, ?, ?, ? FROM sponsor_ads WHERE id = ? AND ${activeSql} AND ${sponsorsEnabledSql}`);
+  const statements = [];
+  for (const event of events) {
+    if (!event || typeof event !== 'object' || Array.isArray(event)) return failure('上报事件无效');
+    const { id, kind } = event as { id?: unknown; kind?: unknown };
+    if (typeof id !== 'string' || !new RegExp(`^${ID_FORMAT}$`).test(id)) return failure('赞助编号无效');
+    if (kind !== 'impression' && kind !== 'click') return failure('事件类型无效');
+    statements.push(insert.bind(kind, day, visitor, now, id, now));
+  }
+  await db.batch(statements);
+  return new Response(null, { status: 204, headers });
+}
+
 /** 公共提交只接受自站页面发来的请求，授权码不进入 URL、访问日志或公共广告列表。 */
 export async function handleSponsorPublic(request: Request, db: D1Database): Promise<Response | null> {
   const url = new URL(request.url);
@@ -195,6 +233,8 @@ export async function handleSponsorPublic(request: Request, db: D1Database): Pro
   if (image && (request.method === 'GET' || request.method === 'HEAD')) {
     return sponsorImage(db, image[1], request.method);
   }
+  if (url.pathname === `${PREFIX}/events`) return recordSponsorEvents(request, db, now);
+  if (url.pathname === `${PREFIX}/update`) return updatePublicSponsor(request, db, now);
 
   const redeem = url.pathname === `${PREFIX}/redeem`;
   if (request.method !== 'POST' || (!redeem && url.pathname !== `${PREFIX}/check`)) return null;
@@ -205,13 +245,16 @@ export async function handleSponsorPublic(request: Request, db: D1Database): Pro
   const code = typeof data.code === 'string' ? data.code.trim().toUpperCase() : '';
   if (!CODE_FORMAT.test(code)) return failure('授权码格式不正确');
   const hash = await codeHash(code);
-  const row = await db.prepare(`SELECT id, duration, unit, placement, placement_choice AS placementChoice, expires_at AS expiresAt, ${statusSql} AS status
+  const row = await db.prepare(`SELECT id, duration, unit, placement, placement_choice AS placementChoice, expires_at AS expiresAt,
+    title, link_url AS linkUrl, (placement <> 'carousel' AND image_type IS NOT NULL) AS hasImage, ${statusSql} AS status
     FROM sponsor_ads WHERE code_hash = ?`).bind(now, hash)
-    .first<{ id: string; duration: number; unit: Unit; placement: Placement; placementChoice: number; expiresAt: number | null; status: SponsorStatus }>();
+    .first<{ id: string; duration: number; unit: Unit; placement: Placement; placementChoice: number; expiresAt: number | null;
+      title: string | null; linkUrl: string | null; hasImage: number; status: SponsorStatus }>();
   if (!row) return failure('授权码无效', 404);
   const mayChoose = row.status === 'unused' && row.placementChoice === 1;
   if (!redeem) return json({ status: row.status, duration: row.duration, unit: row.unit, expiresAt: row.expiresAt,
-    placement: mayChoose ? null : row.placement, placementChoice: mayChoose });
+    placement: mayChoose ? null : row.placement, placementChoice: mayChoose,
+    title: row.title, linkUrl: row.linkUrl, hasImage: row.hasImage === 1 });
   if (row.status !== 'unused') return failure('授权码已使用、已到期或已作废', 409);
   const requestedType = data.placementType;
   const boundType = row.placement === 'carousel' ? 'carousel' : 'fixed';
@@ -279,14 +322,21 @@ async function reviewSponsor(db: D1Database, id: string, approve: boolean, now: 
   return failure('该投稿状态已变化，请刷新后重试', 409);
 }
 
-async function updateSponsorContent(request: Request, db: D1Database, id: string): Promise<Response> {
-  const input = await readSponsorForm(request);
+type SponsorForm = NonNullable<Awaited<ReturnType<typeof readSponsorForm>>>;
+
+/** 后台按 id、前台按授权码定位同一条投稿，复用同一套文本与图片替换逻辑。 */
+async function updateSponsorContent(request: Request, db: D1Database, filter: string, params: unknown[],
+  provided?: SponsorForm): Promise<Response> {
+  const input = provided ?? await readSponsorForm(request);
   if (!input) return failure('提交格式不正确或图片过大');
   const text = validateSponsorText(input.title, input.linkUrl);
   if ('error' in text) return failure(text.error);
 
+  const record = await db.prepare(`SELECT id, placement FROM sponsor_ads WHERE ${filter}`)
+    .bind(...params).first<{ id: string; placement: Placement }>();
+  if (!record) return failure('授权记录不存在', 404);
+  const { id, placement } = record;
   const submitted = 'WHERE id = ? AND redeemed_at IS NOT NULL RETURNING id';
-  const placement = await db.prepare('SELECT placement FROM sponsor_ads WHERE id = ?').bind(id).first<string>('placement');
   let updated;
   // 顶部轮播只保留标题和链接：编辑时忽略上传的图片，并清掉历史遗留的图片数据。
   if (placement === 'carousel') {
@@ -311,8 +361,31 @@ async function updateSponsorContent(request: Request, db: D1Database, id: string
     updated = saved.results[0];
   }
   if (updated) return json({ ok: true });
-  if (await db.prepare('SELECT 1 FROM sponsor_ads WHERE id = ?').bind(id).first()) return failure('该授权码尚未提交赞助内容', 409);
+  if (await db.prepare(`SELECT 1 FROM sponsor_ads WHERE ${filter}`).bind(...params).first()) {
+    return failure('该授权码尚未提交赞助内容', 409);
+  }
   return failure('授权记录不存在', 404);
+}
+
+/** 前台自助修改：凭授权码证明归属，仅允许修改待审批或投放中的内容。 */
+async function updatePublicSponsor(request: Request, db: D1Database, now: number): Promise<Response> {
+  if (request.method !== 'POST') return failure('请求方法无效', 405);
+  if (request.headers.get('Origin') !== new URL(request.url).origin) return failure('请求来源不匹配', 403);
+  const input = await readSponsorForm(request);
+  if (!input) return failure('提交格式不正确或图片过大');
+  const code = typeof input.code === 'string' ? input.code.trim().toUpperCase() : '';
+  if (!CODE_FORMAT.test(code)) return failure('授权码格式不正确');
+  const hash = await codeHash(code);
+  const row = await db.prepare(`SELECT review_status AS reviewStatus, revoked_at AS revokedAt, expires_at AS expiresAt
+    FROM sponsor_ads WHERE code_hash = ?`).bind(hash)
+    .first<{ reviewStatus: string; revokedAt: number | null; expiresAt: number | null }>();
+  if (!row) return failure('授权码无效', 404);
+  if (row.revokedAt != null) return failure('该赞助已作废，无法修改', 409);
+  if (row.reviewStatus === 'rejected') return failure('该投稿未通过审批，无法修改', 409);
+  if (row.reviewStatus === 'approved' && row.expiresAt != null && row.expiresAt <= now) {
+    return failure('该赞助已到期，无法修改', 409);
+  }
+  return updateSponsorContent(request, db, 'code_hash = ?', [hash], input);
 }
 
 /** 由后台路由完成同源和管理员鉴权后调用；只在生成时返回完整授权码。 */
@@ -323,7 +396,7 @@ export async function handleSponsorAdmin(request: Request, db: D1Database): Prom
     const image = url.pathname.match(new RegExp(`^${ADMIN_PREFIX}/image/(${ID_FORMAT})$`));
     if (image && request.method === 'GET') return sponsorImage(db, image[1], 'GET', true);
     const content = url.pathname.match(new RegExp(`^${ADMIN_PREFIX}/content/(${ID_FORMAT})$`));
-    if (content && request.method === 'POST') return updateSponsorContent(request, db, content[1]);
+    if (content && request.method === 'POST') return updateSponsorContent(request, db, 'id = ?', [content[1]]);
     return failure('赞助内容不可用', 404);
   }
   if (request.method === 'GET') {
@@ -331,9 +404,15 @@ export async function handleSponsorAdmin(request: Request, db: D1Database): Prom
     const page = Number(url.searchParams.get('page') || 1);
     if (filter !== 'all' && !statuses.some(status => status === filter)) return failure('筛选条件无效');
     if (!Number.isSafeInteger(page) || page < 1 || page > 10000) return failure('筛选条件无效');
-    const { results } = await db.prepare(`SELECT * FROM (SELECT ${metadata}, ${statusSql} AS status FROM sponsor_ads)
-      WHERE ? = 'all' OR status = ?
-      ORDER BY (status = 'pending') DESC, CASE WHEN status = 'pending' THEN redeemedAt ELSE createdAt END DESC, id DESC LIMIT 51 OFFSET ?`)
+    const { results } = await db.prepare(`SELECT ads.*,
+        COALESCE(ev.impressions, 0) AS impressions, COALESCE(ev.clicks, 0) AS clicks
+      FROM (SELECT ${metadata}, ${statusSql} AS status FROM sponsor_ads) AS ads
+      LEFT JOIN (SELECT sponsor_id, SUM(CASE WHEN kind = 'impression' THEN 1 ELSE 0 END) AS impressions,
+        SUM(CASE WHEN kind = 'click' THEN 1 ELSE 0 END) AS clicks FROM sponsor_events GROUP BY sponsor_id) AS ev
+        ON ev.sponsor_id = ads.id
+      WHERE ? = 'all' OR ads.status = ?
+      ORDER BY (ads.status = 'pending') DESC, CASE WHEN ads.status = 'pending' THEN ads.redeemedAt ELSE ads.createdAt END DESC,
+        ads.id DESC LIMIT 51 OFFSET ?`)
       .bind(now, filter, filter, (page - 1) * 50).all();
     const { results: occupied } = await db.prepare(`SELECT placement, COUNT(*) AS count FROM sponsor_ads
       WHERE ${activeSql} GROUP BY placement`)
@@ -343,8 +422,13 @@ export async function handleSponsorAdmin(request: Request, db: D1Database): Prom
     }));
     const settings = await db.prepare('SELECT sponsors_enabled AS enabled, sponsors_auto_approve AS autoApprove FROM admin_settings WHERE id = 1')
       .first<{ enabled: number; autoApprove: number }>();
+    const totals = await db.prepare(`SELECT COALESCE(SUM(CASE WHEN kind = 'impression' THEN 1 ELSE 0 END), 0) AS impressions,
+      COALESCE(SUM(CASE WHEN kind = 'click' THEN 1 ELSE 0 END), 0) AS clicks,
+      COUNT(DISTINCT sponsor_id) AS ads FROM sponsor_events`)
+      .first<{ impressions: number; clicks: number; ads: number }>();
     return json({ enabled: settings?.enabled === 1, autoApprove: settings?.autoApprove === 1,
-      codes: results.slice(0, 50), page, hasMore: results.length > 50, placements });
+      codes: results.slice(0, 50), page, hasMore: results.length > 50, placements,
+      stats: { impressions: totals?.impressions || 0, clicks: totals?.clicks || 0, ads: totals?.ads || 0 } });
   }
   if (request.method !== 'POST') return failure('请求方法无效', 405);
   const data = await readJson(request, 2048);
@@ -379,8 +463,11 @@ export async function handleSponsorAdmin(request: Request, db: D1Database): Prom
     return result ? json({ ok: true }) : failure('授权记录不存在', 404);
   }
   if (data.action === 'delete') {
-    const result = await db.prepare('DELETE FROM sponsor_ads WHERE id = ? RETURNING id').bind(data.id).first();
-    return result ? json({ ok: true }) : failure('授权记录不存在', 404);
+    const [, removed] = await db.batch([
+      db.prepare('DELETE FROM sponsor_events WHERE sponsor_id = ?').bind(data.id),
+      db.prepare('DELETE FROM sponsor_ads WHERE id = ? RETURNING id').bind(data.id),
+    ]);
+    return removed.results.length ? json({ ok: true }) : failure('授权记录不存在', 404);
   }
   return failure('未知操作');
 }
