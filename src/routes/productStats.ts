@@ -3,7 +3,7 @@ import {
   PRODUCT_DURATION_OPTIONS, PRODUCT_PLAN_OPTIONS, PRODUCT_PLAN_SET, PRODUCT_PRICE_OPTIONS,
   PRODUCT_TYPE_OPTIONS, PUBLIC_PRODUCT_RESULT_LIMIT, type NormalizedProductQuery,
 } from "./search";
-import { stockHomepageGroupsSql, storedOfferBonus } from "./productStockFilter";
+import { stockHomepageGroupsSql, previewRanking, type StockFilter } from "./productStockFilter";
 import { cachedQuery, canCacheQuery } from "../cache/queryCache";
 
 export const TYPE_SQL_EXPR = "CASE WHEN attr_sms = 'service' THEN 'sms-service' WHEN attr_type = 'cdk' THEN 'recharge' ELSE attr_type END";
@@ -130,49 +130,67 @@ export async function loadStockProductCatalog(
   return { buckets: toProductBuckets(results), orderedKeys: results.map(row => row.group_key) };
 }
 
-/** Count the default homepage with SQL and return only the public window's ordered keys. */
-export async function loadHomepageStockCatalog(
-  db: D1Database, stock: { hiddenOffersSql: string; params: string[] }, recommendedShops: string[],
+/** For public stock lists without keywords, keep all facet counts but return at most the public page window. */
+export async function loadPublicStockWindow(
+  db: D1Database, stock: StockFilter,
+  recommendedShops: string[], query: NormalizedProductQuery,
+  filters: readonly { key: string; clause: string; params: Array<string | number> }[],
 ): Promise<ReturnType<typeof summarizeProducts>> {
+  const { sort } = query.appliedFilters;
   const dimensions = [
-    ["brand_group", PRODUCT_GROUPS],
-    ["normalized_type", PRODUCT_TYPE_OPTIONS],
-    ["normalized_plan", PRODUCT_PLAN_OPTIONS],
-    ["attr_duration", PRODUCT_DURATION_OPTIONS],
-    ["price_band", PRODUCT_PRICE_OPTIONS],
+    ["brand_group", PRODUCT_GROUPS, "group"],
+    ["normalized_type", PRODUCT_TYPE_OPTIONS, "type"],
+    ["normalized_plan", PRODUCT_PLAN_OPTIONS, "plan"],
+    ["attr_duration", PRODUCT_DURATION_OPTIONS, "duration"],
+    ["price_band", PRODUCT_PRICE_OPTIONS, "price"],
   ] as const;
-  const counters = dimensions.flatMap(([column, values], dimension) =>
-    values.map((value, index) => ({ value, alias: `c${dimension}_${index}`, column })));
-  const countsSql = counters.map(({ column, alias }) => `COUNT(*) FILTER (WHERE ${column} = ?) AS ${alias}`).join(", ");
+  // A facet ignores its own filter. Evaluate each constraint once per group,
+  // then reuse its boolean column in all counters for the other dimensions.
+  const flags = filters.map((filter, i) => `, (${filter.clause}) AS ok${i}`).join("");
+  const matches = (except?: string) => filters.flatMap((filter, i) =>
+    filter.key === except ? [] : [`ok${i}`]).join(" AND ");
+  const totals = filters.length ? ` FILTER (WHERE ${matches()})` : "";
+  const selected = filters.map(filter => `(${filter.clause})`).join(" AND ");
+  const params = filters.flatMap(filter => filter.params);
+  const counters = dimensions.flatMap(([column, values, key], dimension) =>
+    values.map((value, index) => ({ value, alias: `c${dimension}_${index}`, column, condition: matches(key) })));
+  const countsSql = counters.map(({ column, alias, condition }) =>
+    `COUNT(*) FILTER (WHERE ${condition ? condition + " AND " : ""}${column} = ?) AS ${alias}`).join(", ");
   const recommendsShops = recommendedShops.length > 0;
-  const ordering = (recommendsShops ? "(10.0 * shop_count / (shop_count + 10.0) + recommendation_bonus) DESC, " : "") +
+  const ordering = sort === "price-asc" ? "min_price ASC, shop_count DESC, group_key ASC"
+    : sort === "updated-desc" ? "updated_at DESC, min_price ASC, group_key ASC"
+    : (recommendsShops ? "(10.0 * shop_count / (shop_count + 10.0) + recommendation_bonus) DESC, " : "") +
     "shop_count DESC, min_price ASC, group_key ASC";
-  const unaffectedBonus = recommendsShops ? `, ${storedOfferBonus("p.offers_preview_json")} AS recommendation_bonus` : "";
-  const affectedBonus = recommendsShops ? ", COALESCE(a.bonus, 0) AS recommendation_bonus" : "";
+  const ranking = previewRanking(recommendsShops, stock.indexed);
+  const updated = sort === "updated-desc" ? ", p.updated_at" : "";
+  const unaffectedBonus = recommendsShops ? `, ${ranking.bonus} AS recommendation_bonus` : "";
+  const affectedBonus = recommendsShops ? `, COALESCE(${ranking.live}, 0) AS recommendation_bonus` : "";
   // Only the leading public window from the unchanged groups can rank in the final window.
-  const row = await db.prepare(`${stockHomepageGroupsSql(stock.hiddenOffersSql, recommendsShops)},
-    scope AS (
-      SELECT group_key, brand_group, (${TYPE_SQL_EXPR}) AS normalized_type,
+  const row = await db.prepare(`${stockHomepageGroupsSql(stock, recommendsShops)},
+    scope AS MATERIALIZED (
+      SELECT brand_group, (${TYPE_SQL_EXPR}) AS normalized_type,
         (${PLAN_SQL_EXPR}) AS normalized_plan, attr_duration, offer_count,
         CASE WHEN min_price < 10 THEN 'under-10' WHEN min_price < 50 THEN '10-50'
-          WHEN min_price < 150 THEN '50-150' WHEN min_price < 500 THEN '150-500' ELSE '500-plus' END AS price_band
+          WHEN min_price < 150 THEN '50-150' WHEN min_price < 500 THEN '150-500' ELSE '500-plus' END AS price_band${flags}
       FROM stock_home_groups
     )
-    SELECT COUNT(*) AS total, COALESCE(SUM(offer_count), 0) AS offerTotal, ${countsSql},
+    SELECT COUNT(*)${totals} AS total, COALESCE(SUM(offer_count)${totals}, 0) AS offerTotal, ${countsSql},
       (SELECT json_group_array(group_key) FROM (
         SELECT group_key FROM (
           SELECT * FROM (
-            SELECT p.group_key, p.shop_count, p.min_price${unaffectedBonus}
-            FROM product_groups p WHERE p.group_key NOT IN (SELECT group_key FROM affected_groups)
+            SELECT p.group_key, p.shop_count, p.min_price${updated}${unaffectedBonus}
+            FROM product_groups p ${ranking.join} WHERE p.group_key NOT IN (SELECT group_key FROM affected_groups)
+            ${selected ? `AND ${selected}` : ""}
             ORDER BY ${ordering} LIMIT ?
           )
           UNION ALL
-          SELECT a.group_key, a.shop_count, a.min_price${affectedBonus}
+          SELECT a.group_key, a.shop_count, a.min_price${updated}${affectedBonus}
           FROM available_groups a CROSS JOIN product_groups p ON p.group_key = a.group_key
+          ${selected ? `WHERE ${selected.replace(/\bmin_price\b/g, "a.min_price")}` : ""}
         ) ORDER BY ${ordering} LIMIT ?
       )) AS orderedKeys
     FROM scope`).bind(...stock.params, ...(recommendsShops ? [JSON.stringify(recommendedShops)] : []),
-      ...counters.map(counter => counter.value), PUBLIC_PRODUCT_RESULT_LIMIT, PUBLIC_PRODUCT_RESULT_LIMIT)
+      ...params, ...counters.map(counter => counter.value), ...params, PUBLIC_PRODUCT_RESULT_LIMIT, ...params, PUBLIC_PRODUCT_RESULT_LIMIT)
     .first<Record<string, number | string>>();
   const readCounts = (dimension: number, includeZeros = false): Record<string, number> =>
     Object.fromEntries(dimensions[dimension][1].flatMap((value, index) => {
@@ -185,7 +203,7 @@ export async function loadHomepageStockCatalog(
     groupKeys: JSON.parse(String(row?.orderedKeys ?? "[]")),
     facets: {
       groups: readCounts(0, true),
-      options: { type: readCounts(1), plan: readCounts(2), duration: readCounts(3) },
+      options: { type: readCounts(1), plan: query.allowsPlan ? readCounts(2) : {}, duration: query.allowsDuration ? readCounts(3) : {} },
       prices: readCounts(4, true),
     },
   };

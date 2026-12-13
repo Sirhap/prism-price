@@ -27,15 +27,21 @@ export async function cachedQuery<T>(url: URL, key: string, load: () => Promise<
   return value;
 }
 
-export interface CatalogIndexes { version: boolean; popular: boolean }
+export interface CatalogIndexes { version: boolean; popular: boolean; stockRanking: boolean }
 
 /** 迁移快照可能不含初始索引，缓存探测结果而不自动修改生产数据库。 */
 export async function catalogIndexes(db: D1Database, url: URL): Promise<CatalogIndexes> {
-  return cachedQuery(url, "catalog-indexes:v2", async () => {
-    const { results } = await db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name IN ('idx_pg_updated','idx_shops_updated','idx_pg_shop_count')")
-      .all<{ name: string }>();
-    const names = new Set(results.map((row) => row.name));
-    return { version: names.has("idx_pg_updated") && names.has("idx_shops_updated"), popular: names.has("idx_pg_shop_count") };
+  return cachedQuery(url, "catalog-indexes:v3", async () => {
+    const { results } = await db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index'
+      AND name IN ('idx_pg_updated', 'idx_shops_updated', 'idx_pg_shop_count',
+        'idx_preview_shop_groups', 'idx_offers_stock_order', 'idx_offers_hidden_groups')`).all<{ name: string }>();
+    const names = new Set(results.map(row => row.name));
+    return {
+      version: names.has("idx_pg_updated") && names.has("idx_shops_updated"),
+      popular: names.has("idx_pg_shop_count"),
+      stockRanking: names.has("idx_preview_shop_groups") && names.has("idx_offers_stock_order") &&
+        names.has("idx_offers_hidden_groups"),
+    };
   }, 3600);
 }
 

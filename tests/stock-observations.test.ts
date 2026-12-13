@@ -296,3 +296,41 @@ it("同步展示保留隐藏数量的明确库存档位，未知库存不再被�
     expect(html).toContain(`<td>${text}</td>`);
   }
 });
+
+it("预览店铺索引随插入、重复报价、换店、无效旧数据和删除同步", async () => {
+  const id = "preview-index";
+  await send(id, [item("first", 1), item("second", 2)].map(quote => ({ ...quote, rawName: "Codex Plus 预览索引测试 月卡" })), date(25));
+  const key = (await stockRow(id + ":first"))!.group_key;
+  const read = async () => (await env.DB.prepare(
+    "SELECT shop_id FROM product_preview_shops WHERE group_key = ? ORDER BY shop_id",
+  ).bind(key).all<{ shop_id: string }>()).results.map(row => row.shop_id);
+  const replace = (preview: string) => env.DB.prepare(
+    "UPDATE product_groups SET offers_preview_json = ? WHERE group_key = ?",
+  ).bind(preview, key).run();
+
+  expect(await read()).toEqual([id]);
+  await replace('[{"shopId":"preview-index"},{"shopId":"\\u4e2d"},{"shopId":"preview-index"}]');
+  expect(await read()).toEqual([id, "中"]);
+  await replace('[{"shopId":"中"},{"shopId":null}]');
+  expect(await read()).toEqual(["中"]);
+  await replace("not-json");
+  expect(await read()).toEqual([]);
+  await replace('[{"shopId":"last"}]');
+  await env.DB.prepare("DELETE FROM product_groups WHERE group_key = ?").bind(key).run();
+  expect(await read()).toEqual([]);
+});
+
+it("大组写入保留完整统计，预览只取前 12 条，同价沿用原始插入顺序", async () => {
+  const shop = "large-preview";
+  const quotes = Array.from({ length: 32 }, (_, i) => ({
+    ...item(String(40 - i), 3, i < 14 ? 1 : i + 0.01), rawName: "Codex Plus 大组中位数测试 月卡",
+  }));
+  await send(shop, quotes, date(25));
+  const key = (await stockRow(shop + ":40"))!.group_key;
+  const group = await env.DB.prepare(
+    "SELECT offer_count, shop_count, min_price, median_price, max_price, offers_preview_json FROM product_groups WHERE group_key = ?",
+  ).bind(key).first<{ offers_preview_json: string }>();
+  expect(group).toMatchObject({ offer_count: 32, shop_count: 1, min_price: 1, median_price: 15.51, max_price: 31.01 });
+  expect(JSON.parse(group!.offers_preview_json).map((offer: { id: string }) => offer.id))
+    .toEqual(quotes.slice(0, 12).map(quote => shop + ":" + quote.itemKey));
+});

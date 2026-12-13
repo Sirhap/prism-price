@@ -126,6 +126,10 @@ interface OfferWithShopRow {
   telegram: string;
   stale_days: number;
   shop_product_count: number;
+  middle_prices: string;
+  total_offers: number;
+  max_price: number;
+  distinct_shops: number;
 }
 
 /**
@@ -165,6 +169,8 @@ async function prepareProductGroupWrites(
   const excludedIds = removal ? JSON.stringify(removal.ids) : null;
 
   // D1 限制单条 SQL 最多 100 个绑定参数，按每片 80 个 key 分批拉取
+  // 只有前 12 条预览需要完整报价。中位数只传回中间两个价格，由 calculateMedian 统一按分取整。
+  // 同价按原索引的 rowid 排序，避免新索引按报价 ID 排序后改变预览店铺。
   const groupedRows = new Map<string, OfferWithShopRow[]>();
   const chunkSize = 80;
   const readStatements: D1PreparedStatement[] = [];
@@ -174,16 +180,25 @@ async function prepareProductGroupWrites(
     const placeholders = chunk.map(() => "?").join(", ");
     readStatements.push(db
       .prepare(
-        `SELECT
-          o.*,
-          s.shop_name, s.shop_url, s.telegram, s.stale_days, s.product_count AS shop_product_count
-        FROM offers o
+        `SELECT o.*, s.shop_name, s.shop_url, s.telegram, s.stale_days,
+          s.product_count AS shop_product_count, g.total_offers, g.max_price, g.distinct_shops,
+          json_extract(g.prices, '$[' || ((g.total_offers - 1) / 2) || ']', '$[' || (g.total_offers / 2) || ']') AS middle_prices
+        FROM (
+          SELECT group_key, json_group_array(price ORDER BY price) AS prices,
+            COUNT(*) AS total_offers, MAX(price) AS max_price, COUNT(DISTINCT shop_id) AS distinct_shops
+          FROM offers
+          WHERE group_key IN (${placeholders})
+          ${excludedIds ? "AND id NOT IN (SELECT value FROM json_each(?))" : ""}
+          GROUP BY group_key
+        ) g CROSS JOIN offers o ON o.rowid IN (
+          SELECT rowid FROM offers WHERE group_key = g.group_key
+          ${excludedIds ? "AND id NOT IN (SELECT value FROM json_each(?))" : ""}
+          ORDER BY price, rowid LIMIT ${PRODUCT_OFFER_PREVIEW_LIMIT}
+        )
         INNER JOIN shops s ON s.id = o.shop_id
-        WHERE o.group_key IN (${placeholders})
-        ${excludedIds ? "AND o.id NOT IN (SELECT value FROM json_each(?))" : ""}
-        ORDER BY o.price ASC`,
+        ORDER BY o.price, o.rowid`,
       )
-      .bind(...chunk, ...(excludedIds ? [excludedIds] : [])));
+      .bind(...chunk, ...(excludedIds ? [excludedIds, excludedIds] : [])));
   }
 
   // D1 的 invocation query 配额按 batch 调用计数，而不是其中的语句数。
@@ -202,6 +217,44 @@ async function prepareProductGroupWrites(
 
   const statements: D1PreparedStatement[] = [];
 
+  // 每组 22 个参数，4 组合写不超过 D1 的 100 个绑定参数上限。
+  const pending: (string | number)[][] = [];
+  function flushGroups() {
+    if (!pending.length) return;
+    const values = pending.map(row => `(${row.map(() => "?").join(",")})`).join(",");
+    statements.push(db.prepare(`INSERT INTO product_groups (
+      group_key, display_name, brand_group, shop_category,
+      attr_type, attr_plan, attr_duration, attr_warranty, attr_sms, attr_region,
+      min_price, median_price, max_price, shop_count, offer_count,
+      lead_shop_id, lead_shop_name, lead_shop_url, lead_item_url,
+      stock_status, offers_preview_json, updated_at
+    ) VALUES ${values}
+    ON CONFLICT(group_key) DO UPDATE SET
+      display_name = excluded.display_name,
+      brand_group = excluded.brand_group,
+      shop_category = excluded.shop_category,
+      attr_type = excluded.attr_type,
+      attr_plan = excluded.attr_plan,
+      attr_duration = excluded.attr_duration,
+      attr_warranty = excluded.attr_warranty,
+      attr_sms = excluded.attr_sms,
+      attr_region = excluded.attr_region,
+      min_price = excluded.min_price,
+      median_price = excluded.median_price,
+      max_price = excluded.max_price,
+      shop_count = excluded.shop_count,
+      offer_count = excluded.offer_count,
+      lead_shop_id = excluded.lead_shop_id,
+      lead_shop_name = excluded.lead_shop_name,
+      lead_shop_url = excluded.lead_shop_url,
+      lead_item_url = excluded.lead_item_url,
+      stock_status = excluded.stock_status,
+      offers_preview_json = excluded.offers_preview_json,
+      updated_at = excluded.updated_at`)
+      .bind(...pending.flat()));
+    pending.length = 0;
+  }
+
   for (const groupKey of groupKeys) {
     const rows = groupedRows.get(groupKey);
     if (!rows || rows.length === 0) {
@@ -209,13 +262,8 @@ async function prepareProductGroupWrites(
       continue;
     }
 
-    rows.sort((a, b) => Number(a.price) - Number(b.price));
-    const sortedPrices = rows.map((r) => Number(r.price));
-    const minPrice = sortedPrices[0];
-    const maxPrice = sortedPrices[sortedPrices.length - 1];
-    const medianPrice = calculateMedian(sortedPrices);
-    const distinctShops = new Set(rows.map((r) => r.shop_id));
     const lead = rows[0];
+    const medianPrice = calculateMedian(JSON.parse(lead.middle_prices));
 
     const previewOffers = rows.slice(0, PRODUCT_OFFER_PREVIEW_LIMIT).map((row) => ({
       id: row.id,
@@ -233,65 +281,33 @@ async function prepareProductGroupWrites(
       shopProductCount: removal?.shopId === row.shop_id ? removal.itemCount : row.shop_product_count,
     }));
 
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO product_groups (
-            group_key, display_name, brand_group, shop_category,
-            attr_type, attr_plan, attr_duration, attr_warranty, attr_sms, attr_region,
-            min_price, median_price, max_price, shop_count, offer_count,
-            lead_shop_id, lead_shop_name, lead_shop_url, lead_item_url,
-            stock_status, offers_preview_json, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(group_key) DO UPDATE SET
-            display_name = excluded.display_name,
-            brand_group = excluded.brand_group,
-            shop_category = excluded.shop_category,
-            attr_type = excluded.attr_type,
-            attr_plan = excluded.attr_plan,
-            attr_duration = excluded.attr_duration,
-            attr_warranty = excluded.attr_warranty,
-            attr_sms = excluded.attr_sms,
-            attr_region = excluded.attr_region,
-            min_price = excluded.min_price,
-            median_price = excluded.median_price,
-            max_price = excluded.max_price,
-            shop_count = excluded.shop_count,
-            offer_count = excluded.offer_count,
-            lead_shop_id = excluded.lead_shop_id,
-            lead_shop_name = excluded.lead_shop_name,
-            lead_shop_url = excluded.lead_shop_url,
-            lead_item_url = excluded.lead_item_url,
-            stock_status = excluded.stock_status,
-            offers_preview_json = excluded.offers_preview_json,
-            updated_at = excluded.updated_at`,
-        )
-        .bind(
-          groupKey,
-          lead.clean_name,
-          lead.brand_group,
-          lead.shop_category,
-          lead.attr_type,
-          lead.attr_plan,
-          lead.attr_duration,
-          lead.attr_warranty,
-          lead.attr_sms,
-          lead.attr_region,
-          minPrice,
-          medianPrice,
-          maxPrice,
-          distinctShops.size,
-          rows.length,
-          lead.shop_id,
-          lead.shop_name,
-          lead.shop_url,
-          lead.item_url,
-          lead.stock_status,
-          JSON.stringify(previewOffers),
-          nowIso,
-        ),
-    );
+    pending.push([
+      groupKey,
+      lead.clean_name,
+      lead.brand_group,
+      lead.shop_category,
+      lead.attr_type,
+      lead.attr_plan,
+      lead.attr_duration,
+      lead.attr_warranty,
+      lead.attr_sms,
+      lead.attr_region,
+      lead.price,
+      medianPrice,
+      lead.max_price,
+      lead.distinct_shops,
+      lead.total_offers,
+      lead.shop_id,
+      lead.shop_name,
+      lead.shop_url,
+      lead.item_url,
+      lead.stock_status,
+      JSON.stringify(previewOffers),
+      nowIso,
+    ]);
+    if (pending.length === 4) flushGroups();
   }
+  flushGroups();
 
   return statements;
 }
@@ -531,7 +547,10 @@ export async function persistShopSnapshot(
   const batchStmts: D1PreparedStatement[] = removed.map((row) =>
     db.prepare("DELETE FROM offers WHERE id = ? AND shop_id = ?").bind(row.id, shop.id));
 
-  for (const offer of changedOffers) {
+  // 每条报价 18 个参数，按原顺序合写，保留重复 ID 的覆盖顺序。
+  for (let start = 0; start < changedOffers.length; start += 5) {
+    const chunk = changedOffers.slice(start, start + 5);
+    const values = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(",");
     batchStmts.push(
       db
         .prepare(
@@ -539,7 +558,7 @@ export async function persistShopSnapshot(
             id, shop_id, group_key, raw_name, clean_name, brand_group, shop_category,
             attr_type, attr_plan, attr_duration, attr_warranty, attr_sms, attr_region,
             price, stock_count, stock_status, item_url, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES ${values}
           ON CONFLICT(id) DO UPDATE SET
             group_key = excluded.group_key, raw_name = excluded.raw_name, clean_name = excluded.clean_name,
             brand_group = excluded.brand_group, shop_category = excluded.shop_category,
@@ -548,7 +567,7 @@ export async function persistShopSnapshot(
             price = excluded.price, stock_count = excluded.stock_count, stock_status = excluded.stock_status,
             item_url = excluded.item_url, updated_at = excluded.updated_at`,
         )
-        .bind(
+        .bind(...chunk.flatMap(offer => [
           offer.id,
           offer.shopId,
           offer.groupKey,
@@ -567,7 +586,7 @@ export async function persistShopSnapshot(
           offer.stockStatus,
           offer.itemUrl,
           offer.updatedAt,
-        ),
+        ])),
     );
   }
 

@@ -336,6 +336,16 @@ it("库存筛选的首屏与翻页有独立读取预算", async () => {
     expect(cold.rows).toBeLessThan(45_000);
     expect(pageTwo.rows).toBeLessThan(300);
 
+    // Exercise the same origin so sort modes and stock cutoffs cannot share a wrong page.
+    for (const mode of ["hideRecentOutOfStock", "hideLastSyncOutOfStock"]) {
+      for (const sort of ["price-asc", "updated-desc", "relevance"]) {
+        const flags = `${mode}=1&sort=${sort}`;
+        const window = await load(2, flags, "ordered-window.example");
+        expect(window.body).toEqual((await load(2, flags, "localhost")).body);
+        expect(window.bytes).toBeLessThan(baselineBytes * 0.2);
+      }
+    }
+
     const narrowedFlags = "hideRecentOutOfStock=1&group=Codex&maxPrice=250";
     const narrowed = await load(1, narrowedFlags);
     const freshNarrowed = await load(1, narrowedFlags, "localhost");
