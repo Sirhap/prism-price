@@ -179,6 +179,17 @@ function detectPriceBand(text: string): string {
   return bandByValue((low + high) / 2);
 }
 
+/** 规则模式保留明确的元价边界，避免把 18.5 元以内扩大为整档价格。 */
+export function exactBudget(question: string): { min_price?: number; max_price?: number } {
+  const text = normalizeText(question);
+  const range = /(\d+(?:\.\d+)?)\s*(?:元|块)?\s*[-~至到]\s*(\d+(?:\.\d+)?)\s*(?:元|块)/.exec(text);
+  if (range) return { min_price: Number(range[1]), max_price: Number(range[2]) };
+  const upper = /(\d+(?:\.\d+)?)\s*(?:元|块)\s*(?:以内|以下|内)/.exec(text)
+    ?? /(?:不超过|最多|预算|上限)\s*[¥￥]?\s*(\d+(?:\.\d+)?)/.exec(text);
+  const lower = /(\d+(?:\.\d+)?)\s*(?:元|块)\s*(?:以上|起)/.exec(text);
+  return { ...(upper && { max_price: Number(upper[1]) }), ...(lower && { min_price: Number(lower[1]) }) };
+}
+
 function extractFallbackQuery(text: string): string {
   let cleaned = text;
   for (const keyword of [...COMPARE_KEYWORDS, "请问", "帮我", "推荐", "一下", "哪个", "哪里", "哪里买", "有卖", "的", "吗"]) {
@@ -209,7 +220,8 @@ export function classifyIntent(question: string): IntentClassification {
 
   const guideHits = GUIDE_KEYWORDS.filter((keyword) => text.includes(keyword));
   const compareHits = COMPARE_KEYWORDS.filter((keyword) => text.includes(keyword));
-  const hasPriceWord = PRICE_LOW_PATTERN.test(text) || compareHits.length > 0;
+  const hasBudget = Object.keys(exactBudget(text)).length > 0;
+  const hasPriceWord = PRICE_LOW_PATTERN.test(text) || compareHits.length > 0 || hasBudget;
   const hasCompareSignal = Boolean(group) || Boolean(type) || Boolean(plan) || Boolean(duration) || price !== "all" || hasPriceWord;
 
   signals.push(...guideHits.map((keyword) => `guide:${keyword}`));
@@ -226,7 +238,7 @@ export function classifyIntent(question: string): IntentClassification {
     intent = "chat";
   }
 
-  const shouldExtractQ = !group && !type && !plan && !duration && price === "all" && intent === "compare";
+  const shouldExtractQ = !hasBudget && !group && !type && !plan && !duration && price === "all" && intent === "compare";
   const filters: IntentFilters = {
     ...EMPTY_FILTERS,
     group: group ?? "all",

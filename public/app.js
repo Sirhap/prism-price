@@ -3836,13 +3836,7 @@ function triggerKunEgg(secret = false) {
     void button.offsetWidth;
     button.classList.add("kun-bounce");
   }
-  document.querySelector(".kun-court")?.remove();
-  const court = document.createElement("div");
-  court.className = "kun-court";
-  court.setAttribute("aria-hidden", "true");
-  court.textContent = "🐔 🏀";
-  document.body.appendChild(court);
-  setTimeout(() => court.remove(), 1800);
+  document.dispatchEvent(new CustomEvent("kun-play", { detail: { secret } }));
 }
 
 document.querySelector("#kunEggBtn")?.addEventListener("click", () => triggerKunEgg());

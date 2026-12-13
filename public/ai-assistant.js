@@ -116,8 +116,24 @@
     const meta = document.createElement("div");
     meta.className = "ai-product-meta";
     if (item.group) meta.appendChild(makeBadge(String(item.group), true));
+    const stock = {
+      out: t("缺货", "Out of stock"), low: t("库存紧张", "Low stock"),
+      normal: t("库存正常", "In stock"), sufficient: t("库存充足", "Well stocked"),
+      unknown: t("库存未知", "Stock unknown"),
+    };
+    if (Object.hasOwn(stock, item.stockStatus)) meta.appendChild(makeBadge(stock[item.stockStatus], false));
+    if (item.lastSyncedAt) {
+      const synced = new Date(item.lastSyncedAt);
+      if (Number.isFinite(synced.getTime())) {
+        const date = synced.toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        meta.appendChild(makeBadge(t(`${date} 同步`, `Synced ${date}`), false));
+      }
+    }
     const shopCount = Number(item.shopCount || 0);
-    if (shopCount > 1) meta.appendChild(makeBadge(t(`${shopCount} 家同款`, `${shopCount} stores`), false));
+    if (shopCount > 1) {
+      const label = item.grouping && item.grouping !== "product" ? "家匹配" : "家同款";
+      meta.appendChild(makeBadge(t(`${shopCount} ${label}`, `${shopCount} stores`), false));
+    }
     if (item.shopName) {
       const lead = document.createElement("span");
       lead.className = "ai-product-lead";
@@ -262,8 +278,8 @@
 
   function renderPayload(payload) {
     const bubble = addBubble("bot", String(payload.message || ""));
-    if (Array.isArray(payload.items) && payload.items.length > 0) {
-      renderItemCards(bubble, payload.items, payload.apiUrl, payload.total);
+    if (Array.isArray(payload.items)) {
+      if (payload.items.length) renderItemCards(bubble, payload.items, payload.apiUrl, payload.total);
     } else if ((payload.type === "compare" || payload.type === "mixed") && safeInternalUrl(payload.apiUrl)) {
       void renderProducts(bubble, payload.apiUrl);
     } else if (payload.apiUrl) {

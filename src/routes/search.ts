@@ -98,6 +98,24 @@ export interface AppliedProductFilters {
   sort: ProductSortOption;
 }
 
+/** 按同款最低价或单条报价应用相同的价格分档。 */
+export function buildPriceRangeFilter(priceBand: string, column: "min_price" | "o.price" = "min_price"): { clause: string; params: number[] } {
+  switch (priceBand) {
+    case "under-10":
+      return { clause: `${column} < ?`, params: [10] };
+    case "10-50":
+      return { clause: `${column} >= ? AND ${column} < ?`, params: [10, 50] };
+    case "50-150":
+      return { clause: `${column} >= ? AND ${column} < ?`, params: [50, 150] };
+    case "150-500":
+      return { clause: `${column} >= ? AND ${column} < ?`, params: [150, 500] };
+    case "500-plus":
+      return { clause: `${column} >= ?`, params: [500] };
+    default:
+      return { clause: "", params: [] };
+  }
+}
+
 export interface AppliedPriceRange {
   minPrice: number | null;
   maxPrice: number | null;

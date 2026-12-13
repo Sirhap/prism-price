@@ -6,7 +6,8 @@ const source=readFileSync(new URL('../public/admin/admin.js',import.meta.url),'u
 function setup(initial,collect){
  const part=source.slice(source.indexOf('// Browser-local checkpoint:')).replace("await import('/browser-shop-preview.mjs')","await loadMock()");
  const entries=new Map();
- const element=id=>{if(!entries.has(id))entries.set(id,{value:id==='#syncMin'?'0.1':id==='#syncMax'?'0.1':'',hidden:false,disabled:false,textContent:'',addEventListener(){},replaceChildren(){},append(){}});return entries.get(id)};
+ // 同步测试只挂载同步面板，不启动同一脚本中的后台 AI 助手。
+ const element=id=>{if(id==="#adminAi")return null;if(!entries.has(id))entries.set(id,{value:id==='#syncMin'?'0.1':id==='#syncMax'?'0.1':'',hidden:false,disabled:false,textContent:'',addEventListener(){},replaceChildren(){},append(){}});return entries.get(id)};
  const storage=new Map([['prism_admin_browser_sync_v1',JSON.stringify(initial)]]);
  const ctx=vm.createContext({$:element,localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},document:{createElement:()=>({textContent:''})},navigator:{locks:{request:async(_name,_opt,cb)=>cb({})}},message(){},api(){throw Error('重试不应获取完整店铺列表')},loadMock:async()=>({syncShopFromBrowser:collect}),fetch(){},setTimeout,URL,Date,Math,console});
  vm.runInContext(part,ctx);return {ctx,entries,read:()=>JSON.parse(storage.get('prism_admin_browser_sync_v1'))};

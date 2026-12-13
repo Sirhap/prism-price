@@ -16,6 +16,7 @@ import {
 export { extractMainCategories, type ShopMainCategory };
 import {
   SHOP_SYSTEMS,
+  type ShopColumnCapabilities,
   getShopColumnCapabilities,
   hasShopSystemColumn,
   inferShopSystem,
@@ -29,6 +30,7 @@ import {
   PUBLIC_PRODUCT_RESULT_LIMIT,
   SHOP_PRODUCTS_PATH,
   productListPagination,
+  buildPriceRangeFilter,
   buildProductRelevanceOrder,
   containsMatch,
   normalizeProductQuery,
@@ -131,23 +133,6 @@ function jsonPublic(payload: unknown, maxAgeSeconds = 30): Response {
       "Cache-Control": `public, max-age=${maxAgeSeconds}`,
     },
   });
-}
-
-function buildPriceRangeFilter(priceBand: string): { clause: string; params: number[] } {
-  switch (priceBand) {
-    case "under-10":
-      return { clause: "min_price < ?", params: [10] };
-    case "10-50":
-      return { clause: "min_price >= ? AND min_price < ?", params: [10, 50] };
-    case "50-150":
-      return { clause: "min_price >= ? AND min_price < ?", params: [50, 150] };
-    case "150-500":
-      return { clause: "min_price >= ? AND min_price < ?", params: [150, 500] };
-    case "500-plus":
-      return { clause: "min_price >= ?", params: [500] };
-    default:
-      return { clause: "", params: [] };
-  }
 }
 
 function isValidHttpUrl(rawUrl: string): boolean {
@@ -999,18 +984,32 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
 export async function handleGetShopIntro(shopId: string, env: Env): Promise<Response> {
   const caps = await getShopColumnCapabilities(env.DB);
   await ensureSeedShops(env.DB, caps);
+  const shop = await readShopProfile(env.DB, shopId, caps);
+  if (!shop) return Response.json({ error: "店铺不存在" }, { status: 404 });
+  return jsonPublic({
+    shop,
+    capabilities: {
+      systemTypePersistence: caps.systemType,
+      descriptionPersistence: caps.description,
+      createdAtPersistence: caps.createdAt,
+    },
+  });
+}
+
+/** 共享店铺档案读路径，不触发初始化写入或 HTTP 响应序列化。 */
+export async function readShopProfile(db: D1Database, shopId: string, caps: ShopColumnCapabilities) {
   const shopSource = shopReadSource(caps);
 
-  const shop = await env.DB.prepare(`SELECT * FROM ${shopSource} WHERE id = ?`).bind(shopId).first<ShopRecord>();
+  const shop = await db.prepare(`SELECT * FROM ${shopSource} WHERE id = ?`).bind(shopId).first<ShopRecord>();
   if (!shop) {
-    return Response.json({ error: "店铺不存在" }, { status: 404 });
+    return null;
   }
 
   const [{ results: snapshots }, earliestRow] = await Promise.all([
-    env.DB.prepare("SELECT * FROM shop_daily_snapshots WHERE shop_id = ? ORDER BY day DESC LIMIT 30")
+    db.prepare("SELECT * FROM shop_daily_snapshots WHERE shop_id = ? ORDER BY day DESC LIMIT 30")
       .bind(shopId)
       .all<SnapshotRow>(),
-    env.DB.prepare("SELECT MIN(day) AS earliest_day FROM shop_daily_snapshots WHERE shop_id = ?")
+    db.prepare("SELECT MIN(day) AS earliest_day FROM shop_daily_snapshots WHERE shop_id = ?")
       .bind(shopId)
       .first<{ earliest_day: string | null }>(),
   ]);
@@ -1021,17 +1020,7 @@ export async function handleGetShopIntro(shopId: string, env: Env): Promise<Resp
     earliestRow?.earliest_day ?? null,
   );
 
-  return jsonPublic({
-    shop: {
-      ...baseProfile,
-      shopSignals: baseSignals,
-    },
-    capabilities: {
-      systemTypePersistence: caps.systemType,
-      descriptionPersistence: caps.description,
-      createdAtPersistence: caps.createdAt,
-    },
-  });
+  return { ...baseProfile, shopSignals: baseSignals };
 }
 
 /**

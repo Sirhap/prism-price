@@ -1,5 +1,7 @@
 import { ADMIN_SYSTEM_PROMPT, runAgentWithOutcome, type AgentProductPreview } from "../ai/agent";
-import { classifyIntent, describeFilters, EMPTY_FILTERS, type AiIntent, type IntentFilters } from "../ai/intent";
+import { hideTelegramContacts } from "../collector/shopPresentation";
+import { queryOffers } from "../ai/catalog";
+import { classifyIntent, describeFilters, exactBudget, EMPTY_FILTERS, type AiIntent, type IntentFilters } from "../ai/intent";
 import { matchKnowledge, QUICK_QUESTIONS, type KnowledgeSnippet } from "../ai/knowledge";
 import { callChatModel, getLlmConfigFingerprint, readLlmConfig, type LlmConfig, type LlmMessage } from "../ai/llm";
 import { normalizeProductQuery, type AppliedProductFilters } from "./search";
@@ -8,8 +10,6 @@ import { normalizeProductQuery, type AppliedProductFilters } from "./search";
 const DAILY_LIMIT = 30;
 /** 静态知识或规则结果的缓存有效期（24 小时） */
 const STATIC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-/** 模型实时报价/店铺查询结果的缓存有效期（5 分钟），避免价格或库存长期失真 */
-const MODEL_DYNAMIC_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_QUESTION_LENGTH = 200;
 
 export interface AiAssistantPayload {
@@ -183,10 +183,12 @@ async function buildPayload(
 
   if (config) {
     const agentOutcome = await runAgentWithOutcome(env, question, config);
-    if (agentOutcome.result) {
+    const needsData = classification.intent === "compare" || classification.intent === "mixed";
+    const needsOffers = /报价|价格|比价|最便宜|最低价|有货|现货|库存|缺货|price|cheapest|in stock/i.test(question);
+    const grounded = needsOffers ? agentOutcome.result?.queriedOffers : agentOutcome.result?.queriedCatalog;
+    if (agentOutcome.result && (!needsData || grounded)) {
       const agent = agentOutcome.result;
       const hasItems = Boolean(agent.items?.length);
-      const hasDynamicResults = hasItems || Boolean(agent.apiUrl);
       return {
         payload: {
           type: hasItems ? "compare" : "answer",
@@ -198,7 +200,7 @@ async function buildPayload(
           sources: agent.sources,
           meta: { source: "model", cached: false },
         },
-        cacheTtlMs: hasDynamicResults ? MODEL_DYNAMIC_CACHE_TTL_MS : STATIC_CACHE_TTL_MS,
+        cacheTtlMs: agent.queriedCatalog ? null : STATIC_CACHE_TTL_MS,
       };
     }
     plainModelFallbackAllowed = agentOutcome.fallbackReason === "unsupported_tools";
@@ -207,35 +209,53 @@ async function buildPayload(
   const { intent } = classification;
   const filters = normalizeFilters(classification.filters);
   const hideOutOfStock = !/包含缺货|含缺货|全部报价|缺货也看/.test(question);
-  const apiUrl = buildProductsApiUrl(filters, hideOutOfStock);
-  const comparePayload = {
-    filters,
-    apiUrl,
-    message: `已按「${describeFilters(filters)}」筛选，点击查看当前报价。实际价格与库存以店铺页面为准。`,
-  };
   const ruleTtl = config ? null : STATIC_CACHE_TTL_MS;
-
-  if (intent === "compare") {
-    return {
-      payload: { type: "compare", intent, ...comparePayload, meta: { source: "rule", cached: false } },
-      cacheTtlMs: ruleTtl,
-    };
-  }
-
   const snippets = matchKnowledge(question);
 
-  if (intent === "mixed") {
-    return {
-      payload: {
-        type: "mixed",
-        intent,
-        ...comparePayload,
-        message: `${comparePayload.message}\n\n${snippets.length > 0 ? guideMessage(snippets) : ""}`.trim(),
-        sources: sourcesOf(snippets),
-        meta: { source: "rule", cached: false },
-      },
-      cacheTtlMs: ruleTtl,
-    };
+  if (intent === "compare" || intent === "mixed") {
+    const guide = intent === "mixed" && snippets.length ? "\n\n" + guideMessage(snippets) : "";
+    const available = hideOutOfStock && /有货|现货|in stock/i.test(question);
+    const stock = !hideOutOfStock ? "any" : available ? "available" : "recent";
+    const budget = exactBudget(question);
+    const hasBudget = budget.min_price !== undefined || budget.max_price !== undefined;
+    if (hasBudget) filters.price = "all";
+    try {
+      // 只有唯一匹配到完整店名时才限定店铺，避免将相似名称误归到一家店。
+      const names = await env.DB.prepare(`SELECT DISTINCT shop_name FROM shops
+        WHERE length(trim(shop_name)) >= 2 AND instr(lower(?), lower(shop_name)) > 0
+        ORDER BY length(shop_name) DESC LIMIT 2`).bind(question).all<{ shop_name: string }>();
+      const shop = names.results[0]?.shop_name;
+      const shopName = shop && (names.results.length === 1 || shop.includes(names.results[1].shop_name)) ? shop : undefined;
+      const apiUrl = available || hasBudget || shopName ? undefined : buildProductsApiUrl(filters, hideOutOfStock);
+      const { items, total } = await queryOffers(env.DB, { ...filters, ...budget, shop_name: shopName, stock });
+      const criteria = [
+        hideTelegramContacts(shopName), describeFilters(filters),
+        budget.min_price != null ? `≥${budget.min_price}元` : "",
+        budget.max_price != null ? `≤${budget.max_price}元` : "",
+        available ? "有货" : "",
+      ].filter(Boolean).join(" · ");
+      const message = total
+        ? `按「${criteria}」查到 ${total} 组报价。实际价格与库存以店铺页面为准。`
+        : "数据库中没有符合这些条件的报价，可调整关键词或筛选条件后再试。";
+      return {
+        payload: {
+          type: intent, intent, filters, message: message + guide, items, total,
+          apiUrl,
+          sources: intent === "mixed" ? sourcesOf(snippets) : undefined,
+          meta: { source: "rule", cached: false },
+        },
+        cacheTtlMs: null,
+      };
+    } catch (error) {
+      console.warn("[ai] catalog lookup failed", error instanceof Error ? error.name : "unknown");
+      return {
+        payload: {
+          type: "hint", intent, message: "暂时无法核对报价，请稍后重试。" + guide,
+          meta: { source: "rule", cached: false },
+        },
+        cacheTtlMs: null,
+      };
+    }
   }
 
   if (intent === "guide") {
@@ -318,7 +338,7 @@ export async function handleAiRequest(request: Request, env: Env): Promise<Respo
 
   const config = await readLlmConfig(env, env.DB);
   const normalizedQuestion = question.normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
-  const cacheKey = await sha256Hex(`${getLlmConfigFingerprint(config)}\0${normalizedQuestion}`);
+  const cacheKey = await sha256Hex(`catalog-v2\0${getLlmConfigFingerprint(config)}\0${normalizedQuestion}`);
   const cached = await readCache(env, cacheKey);
   if (cached) {
     return jsonResponse({ ...cached, meta: { ...cached.meta, cached: true } });

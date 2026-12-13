@@ -33,10 +33,11 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=product-filter-layout" />
+    <link rel="stylesheet" href="/styles.css?v=kun-pet" />
+    <link rel="stylesheet" href="/kun-pet.css?v=3" />
     <script src="/i18n.js?v=fixed-sponsors-static" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
-    <script src="/app.js?v=compact-product-card" defer></script>
+    <script src="/app.js?v=kun-pet" defer></script>
   </head>
   <body>
     <!-- 极光与透视晶格背景层 -->
@@ -645,6 +646,91 @@
         </footer>
       </section>
     </dialog>
+    <!-- 鸡哥的球场。使用原图坐标定位小鸡和篮球。 -->
+    <div id="kunPet" class="kun-pet" hidden>
+      <button type="button" class="kun-play" aria-label="和鸡哥玩篮球">
+        <svg viewBox="80 332 320 500" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <!-- 以原画坐标裁出各层，静止时沿用原图的篮球、五官和衣服。 -->
+            <image id="kun-art" href="/kun-pet.webp?v=1" width="473" height="1024" />
+            <clipPath id="kun-chick">
+              <path d="M203 424C196 410 205 393 205 381Q205 357 222 350Q216 341 227 343L232 347Q258 341 269 364Q274 365 274 371Q286 373 290 381Q293 389 284 390Q299 425 275 428C259 430 244 442 220 439Q208 435 203 424Z"/>
+            </clipPath>
+            <clipPath id="kun-silhouette">
+              <path d="M203 423C165 432 123 474 98 515Q93 523 113 542L112 564Q112 569 120 569L141 582L144 594
+                       C87 609 83 699 147 713Q148 745 175 726Q182 763 194 787C187 806 180 825 218 821Q244 820 246 789
+                       L252 767L262 766L269 793Q274 823 306 819Q341 818 315 789Q330 750 334 728C359 743 363 685 345 651
+                       Q362 637 346 629C377 607 375 574 370 541Q379 545 384 520C394 482 337 423 289 412L203 423Z"/>
+            </clipPath>
+            <clipPath id="kun-face">
+              <path d="M0 0H473V625L345 629Q321 651 273 643L198 644Q162 642 144 594L140 580H0Z"/>
+            </clipPath>
+            <clipPath id="kun-jersey">
+              <path d="M166 642Q254 661 344 643L344 651L352 685L332 717Q257 747 178 721L154 681L166 649Q157 642 166 630Z"/>
+            </clipPath>
+            <clipPath id="kun-shoes">
+              <path d="M195 785Q215 782 246 788Q242 823 215 821Q175 826 195 785ZM269 788Q299 783 314 789Q341 818 306 819Q275 825 269 788Z"/>
+            </clipPath>
+          </defs>
+          <ellipse class="kun-shadow" cx="255" cy="815" rx="104" ry="11" fill="#201934" opacity=".16"/>
+          <g class="kun-body">
+            <g class="kun-hoop" stroke="#211d30" stroke-width="6" stroke-linejoin="round">
+              <rect x="82" y="-134" width="22" height="172" rx="8" fill="#f5f4ff"/>
+              <path d="M80 0H57" stroke-width="14"/>
+              <ellipse rx="72" ry="12" fill="#e66632" fill-opacity=".2"/>
+              <g class="kun-net" fill="none" stroke-width="4" stroke-linecap="round">
+                <path d="M-69 1L-43 82Q0 93 43 82L69 1" fill="#fff" fill-opacity=".55"/>
+                <path d="M-68 4L-8 86M-29 8L30 83M9 9L50 66M68 4L8 86M29 8L-30 83M-9 9L-50 66" stroke="#9695ad"/>
+              </g>
+            </g>
+            <ellipse class="kun-ball-shadow" rx="58" ry="8" fill="#201934"/>
+            <g class="kun-ball">
+              <g class="kun-spin" fill="#c56c44" stroke="#210e0b" stroke-width="3.5">
+                <circle r="59"/>
+                <path fill="none" d="M-58 -8Q-18 33 36 46M-52 27Q-15 30 42 -42M-36 -47Q-28 -13 -2 18Q11 34 13 57M5 -57Q-6 1 58 8"/>
+              </g>
+            </g>
+            <path class="kun-pants" fill="#dad8dc" stroke="#100d11" stroke-width="3.5"/>
+            <use class="kun-shoes" href="#kun-art" clip-path="url(#kun-shoes)"/>
+            <g class="kun-shirt">
+              <path fill="#1c1b21" stroke="#100d11" stroke-width="3" d="M170 647Q147 619 207 615L316 615Q372 631 342 653L337 680H168Z"/>
+              <use href="#kun-art" clip-path="url(#kun-jersey)"/>
+            </g>
+            <g class="kun-head">
+              <use href="#kun-art" clip-path="url(#kun-silhouette)"/>
+              <!-- 小鸡跃起后露出的发顶。 -->
+              <path fill="#c8bdc5" d="M202 424Q244 409 288 413L274 432Q235 452 206 438Z"/>
+              <path fill="none" stroke="#100d11" stroke-width="3" d="M202 424Q244 409 289 413"/>
+              <g class="kun-baby">
+                <use href="#kun-art" clip-path="url(#kun-chick)"/>
+              </g>
+              <g class="kun-gaze" fill="white" visibility="hidden">
+                <circle cx="267.5" cy="528.5" r="7.3"/><circle cx="330.5" cy="528.5" r="7.3"/>
+                <g class="kun-pupils" fill="#050505">
+                  <circle cx="250" cy="532" r="6"/><circle cx="315" cy="532" r="6"/>
+                </g>
+              </g>
+              <path class="kun-heart" fill="#f85462" stroke="#fff" stroke-width="4" d="M331 402C273 364 315 339 331 363C349 338 388 366 331 402Z"/>
+            </g>
+            <g class="kun-arms" fill="none" stroke-linecap="round" stroke="#0c0a0e" stroke-width="34">
+              <path id="kun-left-arm"/><path id="kun-right-arm"/>
+              <use href="#kun-left-arm" stroke="#1d1c21" stroke-width="28"/>
+              <use href="#kun-right-arm" stroke="#1d1c21" stroke-width="28"/>
+            </g>
+            <g class="kun-rim" fill="none" stroke-linecap="round">
+              <path d="M-71 0C-64 18 64 18 71 0" stroke="#301d25" stroke-width="17"/>
+              <path d="M-71 0C-64 18 64 18 71 0" stroke="#ff6935" stroke-width="9"/>
+            </g>
+            <g class="kun-accent" fill="#ffb92f" stroke="#643823" stroke-width="3" stroke-linejoin="round">
+              <path d="M-6 -14L11 -62L27 -52ZM4 1L53 -20L55 -3ZM6 14L45 29L38 42Z"/>
+            </g>
+          </g>
+        </svg>
+      </button>
+      <button class="kun-hide" type="button" aria-label="收起鸡哥">×</button>
+      <span class="kun-speech" role="status"></span>
+    </div>
+
     <!-- 悬浮 AI 检索助手 -->
     <div class="ai-assistant" id="aiAssistant">
       <button class="ai-fab" id="aiAssistantToggle" type="button" aria-expanded="false" aria-controls="aiAssistantPanel" aria-label="打开 AI 检索助手" data-i18n-aria="aiAssistant.open">
@@ -682,6 +768,7 @@
     </div>
     <script src="/sponsor-crop.js?v=sponsor-4x3" defer></script>
     <script src="/sponsors.js?v=mobile-sticky-sponsor" defer></script>
-    <script src="/ai-assistant.js?v=ai-agent-opt" defer></script>
+    <script src="/kun-pet.js?v=3" type="module"></script>
+    <script src="/ai-assistant.js?v=catalog-v2" defer></script>
   </body>
 </html>

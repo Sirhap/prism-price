@@ -4180,30 +4180,6 @@ html[data-theme="dark"] .toast-item {
   overflow-wrap: anywhere;
 }
 
-.kun-court {
-  position: fixed;
-  right: 24px;
-  bottom: 86px;
-  z-index: 120;
-  padding: 9px 12px;
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-  font-size: 26px;
-  pointer-events: none;
-  user-select: none;
-  animation: kun-dribble 1.6s ease-in-out both;
-}
-@keyframes kun-dribble {
-  0%, 100% { opacity: 0; transform: translateY(0) rotate(0); }
-  20%, 60% { opacity: 1; transform: translateY(-28px) rotate(-8deg); }
-  40%, 80% { opacity: 1; transform: translateY(0) rotate(8deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .kun-court { animation: none; }
-}
-
 .request-message.is-notice {
   color: var(--text-secondary);
   background: var(--accent-soft);
