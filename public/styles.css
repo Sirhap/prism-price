@@ -1753,7 +1753,7 @@ html[data-theme="dark"] .metric-icon-cyan {
 }
 
 /* 窄屏：品牌下拉占满整行，菜单与控件等宽，避免横向溢出 */
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px) {
   .shop-controls .shop-brand-field {
     flex: 1 1 100%;
     min-width: 0;
@@ -3369,11 +3369,11 @@ html[data-theme="dark"] .toast-item {
   }
 }
 
-.masthead-break {
+#mobileMenu {
   display: none;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px) {
   html,
   body {
     max-width: 100%;
@@ -3381,24 +3381,26 @@ html[data-theme="dark"] .toast-item {
   }
 
   .layout {
-    padding: 8px 10px 88px;
+    padding: 8px 10px calc(var(--dock-space) + 20px);
   }
 
   /* 移动端只固定赞助公告，导航随页面滚动。 */
   .masthead {
     position: relative;
+    top: auto;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px 6px;
+    gap: 5px 6px;
     border-radius: 16px;
-    padding: 7px 8px;
+    padding: 5px 7px;
     margin: 0 0 8px;
     box-shadow: 0 8px 24px rgb(15 23 42 / 14%);
   }
 
   .wordmark {
     order: 1;
+    flex: 1 1 0;
     margin-right: auto;
     min-width: 0;
     gap: 8px;
@@ -3433,7 +3435,7 @@ html[data-theme="dark"] .toast-item {
   #themeToggleBtn,
   #langToggleBtn {
     order: 2;
-    min-height: 32px;
+    min-height: 40px;
     padding: 5px 9px;
     font-size: 12px;
     white-space: nowrap;
@@ -3447,16 +3449,26 @@ html[data-theme="dark"] .toast-item {
     position: sticky;
     top: 0;
     z-index: 40;
-    min-height: 32px;
+    min-height: 40px;
     margin-bottom: 8px;
     box-shadow: var(--shadow-sm);
   }
 
-  .masthead-break {
-    display: block;
-    flex-basis: 100%;
-    height: 0;
+  #mobileMenu {
+    display: inline-flex;
+    order: 2;
+    min-height: 40px;
+    padding: 0 10px;
+  }
+
+  #mobileMenu[aria-expanded="false"] ~ :is(.nav-pill, .masthead-cta) {
+    display: none;
+  }
+
+  .masthead-actions:has(#mobileMenu[aria-expanded="true"])::after {
+    content: "";
     order: 3;
+    flex-basis: 100%;
   }
 
   .submit-shop-nav,
@@ -3466,10 +3478,12 @@ html[data-theme="dark"] .toast-item {
     flex: 1 1 0;
     min-width: 0;
     justify-content: center;
-    min-height: 36px;
+    min-height: 40px;
     padding: 6px 5px;
     font-size: 12.5px;
-    white-space: nowrap;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
   }
 
   .spotlight-hero {
@@ -3500,9 +3514,11 @@ html[data-theme="dark"] .toast-item {
     min-width: 0;
     justify-content: center;
     padding: 8px 6px;
-    font-size: 12.5px;
+    min-height: 44px;
+    font-size: 13px;
     gap: 5px;
-    white-space: nowrap;
+    white-space: normal;
+    line-height: 1.2;
   }
 
   .mode-tab svg {
@@ -3517,11 +3533,12 @@ html[data-theme="dark"] .toast-item {
   }
 
   .spotlight-headline h1 {
-    font-size: clamp(17px, 4.4vw, 22px);
+    font-size: clamp(15px, 4.4vw, 22px);
+    text-wrap: balance;
   }
 
   .subtitle {
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   /* 搜索与排序舱：隐藏无用的 / 键位提示，严控最小宽度防撑出卡片，防 iOS 聚焦放大 */
@@ -3577,12 +3594,12 @@ html[data-theme="dark"] .toast-item {
   .search-controls-group #sortSelect + .select-picker-button {
     font-size: 13px;
     padding: 8px 26px 8px 10px;
-    min-height: 40px;
+    min-height: 44px;
   }
 
   .search-controls-group .search-submit {
     flex: 0 0 auto;
-    min-height: 40px;
+    min-height: 44px;
     padding: 8px 14px;
     font-size: 13px;
     white-space: nowrap;
@@ -3618,6 +3635,7 @@ html[data-theme="dark"] .toast-item {
   .hot-query-btn,
   .share-link-chip {
     padding: 4px 9px;
+    min-height: 36px;
     font-size: 11.5px;
   }
 
@@ -3639,8 +3657,11 @@ html[data-theme="dark"] .toast-item {
   }
 
   .brand-rail {
-    padding: 10px 12px;
-    border-radius: 16px;
+    padding: 0;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    min-width: 0;
   }
 
   .controls-bar {
@@ -3648,9 +3669,26 @@ html[data-theme="dark"] .toast-item {
     row-gap: 6px;
     padding: 8px 10px;
     border-radius: 16px;
+    scroll-margin-top: 52px;
+  }
+
+  /* 收起时并排，展开时为筛选项留出完整行宽。 */
+  .workspace:not(.is-shop-mode) .controls-bar:not(:has(.mobile-fold[open])) {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    column-gap: 10px;
+  }
+
+  .brand-fold:not([open]) .fold-summary-label {
+    display: none;
+  }
+
+  .brand-fold:not([open]) .fold-summary-value {
+    max-width: calc(100% - 26px);
+    font-size: 13px;
   }
 
   .product-controls-wrap {
+    --filter-control-height: 44px;
     width: 100%;
   }
 
@@ -3680,8 +3718,9 @@ html[data-theme="dark"] .toast-item {
     font-size: 16px;
   }
 
-  .custom-price-range .quick-chip {
-    flex-shrink: 0;
+  .custom-price-range .quick-chip,
+  .custom-price-range input[type="number"] {
+    min-height: 40px;
   }
 
   .facet-help {
@@ -3744,7 +3783,7 @@ html[data-theme="dark"] .toast-item {
   }
 
   .product-summary {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .product-main-cell {
@@ -3756,12 +3795,12 @@ html[data-theme="dark"] .toast-item {
   }
 
   .group-toggle {
-    min-height: 32px;
+    min-height: 40px;
   }
 
   .row-mini-actions .mini-icon-btn {
     justify-content: center;
-    min-height: 32px;
+    min-height: 40px;
   }
 
   .price-ticket {
@@ -3835,8 +3874,8 @@ html[data-theme="dark"] .toast-item {
 
   .shop-name-line {
     padding-left: 46px;
-    padding-right: 98px;
-    min-height: 36px;
+    padding-right: 134px;
+    min-height: 40px;
     margin-bottom: 8px;
     align-items: center;
     gap: 4px 8px;
@@ -3849,16 +3888,16 @@ html[data-theme="dark"] .toast-item {
 
   .shop-quick-actions {
     position: absolute;
-    top: 0;
+    top: -2px;
     right: 0;
     gap: 4px;
   }
 
   .shop-quick-actions .mini-icon-btn {
-    width: 28px;
-    height: 28px;
-    min-width: 28px;
-    min-height: 28px;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
     padding: 0;
     justify-content: center;
   }
@@ -3912,7 +3951,8 @@ html[data-theme="dark"] .toast-item {
   .modal-dialog {
     padding: 16px 14px;
     border-radius: 18px;
-    max-height: 88dvh;
+    max-height: calc(100dvh - 24px);
+    overscroll-behavior: contain;
   }
 
   #profileBody {
@@ -3971,38 +4011,6 @@ html[data-theme="dark"] .toast-item {
     gap: 6px 12px;
   }
 
-  .compare-dock {
-    bottom: max(10px, env(safe-area-inset-bottom));
-    width: calc(100vw - 16px);
-    border-radius: 16px;
-    padding: 10px 12px;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-
-  .compare-dock-actions {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 8px;
-  }
-
-  .compare-dock-actions .btn-primary {
-    justify-content: center;
-  }
-
-  .back-to-top {
-    width: 38px;
-    height: 38px;
-    right: 12px;
-    bottom: 16px;
-    font-size: 15px;
-    background: var(--surface-glass);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-  }
-
   /* 移动端 Toast 放在顶部居中，不遮挡卡片标题与操作按钮 */
   .toast-stack {
     top: 10px;
@@ -4019,7 +4027,7 @@ html[data-theme="dark"] .toast-item {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 38px;
+    min-height: 44px;
     padding: 2px 1px;
     list-style: none;
     cursor: pointer;
@@ -4106,9 +4114,16 @@ html[data-theme="dark"] .toast-item {
   .brand-fold > .fold-body {
     padding-top: 2px;
   }
+
+  .brand-section-label { flex-basis: 100%; }
+  .brand-section .chip { min-height: 40px; }
+  .results-toolbar { scroll-margin-top: 52px; }
 }
 
 @media (max-width: 520px) {
+  .masthead #workbenchBtn { position: relative; padding-inline: 5px; }
+  .nav-pill-badge { position: absolute; top: -4px; right: 0; }
+
   .hide-xs {
     display: none;
   }
@@ -4137,10 +4152,6 @@ html[data-theme="dark"] .toast-item {
 }
 
 @media (max-width: 360px) {
-  .workbench-label {
-    display: none;
-  }
-
   .is-shop-mode .results-note,
   .shop-system-note {
     display: none;
@@ -4326,14 +4337,139 @@ html[data-theme="dark"] .toast-item {
 .ai-form input::placeholder { color:var(--text-muted); }
 .ai-send { display:grid;place-items:center;flex:0 0 38px;height:38px;border:0;border-radius:10px;background:var(--accent-gradient);color:#fff;cursor:pointer; }
 .ai-disclaimer { margin:0;padding:0 16px 11px;color:var(--text-muted);font-size:10px;text-align:center; }
-@media(max-width:640px){
-  /* 手机上改为右下角悬浮，避免与顶部赞助条/顶栏重叠；面板向上展开 */
-  .ai-assistant { right:12px;top:auto;bottom:max(16px,env(safe-area-inset-bottom));flex-direction:column-reverse; }
-  .ai-fab { padding:11px; }
-  .ai-fab-label { display:none; }
-  .ai-panel { width:calc(100vw - 24px);max-height:68vh; }
-  /* 同台比价浮条出现时把助手抬高，避免遮挡操作按钮 */
-  body:has(.compare-dock:not([hidden])) .ai-assistant { bottom:calc(max(16px,env(safe-area-inset-bottom)) + 108px); }
-  /* 回顶部按钮叠在悬浮助手上方 */
-  .back-to-top { right:12px;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 56px); }
+
+.quick-dock { display: contents; }
+.dock-shortcut { display: none; }
+
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px) {
+  html {
+    --dock-space: calc(60px + env(safe-area-inset-bottom));
+    scroll-padding-bottom: var(--dock-space);
+  }
+
+  body .kun-pet { --floor: calc(var(--dock-space) + 6px); }
+  .quick-dock {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 45;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 10px calc(5px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: 0 -4px 18px rgb(15 23 42 / 7%);
+  }
+
+  .dock-shortcut,
+  .quick-dock .ai-fab,
+  .quick-dock .back-to-top {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 48px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-secondary);
+    font: 700 14px var(--font-sans);
+  }
+
+  .dock-shortcut, .quick-dock .ai-assistant { flex: 1; }
+  .dock-shortcut svg { color: var(--accent); }
+  .quick-dock .back-to-top { order: 1; width: 44px; font-size: 20px; }
+  .quick-dock .ai-assistant { position: static; }
+  .quick-dock .ai-fab { width: 100%; color: var(--accent); background: var(--accent-soft); }
+  .quick-dock .ai-fab-label { display: inline; white-space: nowrap; }
+  .quick-dock .ai-fab:hover { transform: none; }
+  .quick-dock .ai-fab.is-open { background: var(--accent-gradient); color: white; }
+  .quick-dock :is(.dock-shortcut, .back-to-top):active { background: var(--accent-soft); }
+
+  .quick-dock:has(.compare-dock:not([hidden])) :is(.dock-shortcut, .ai-fab-label),
+  .compare-dock-info { display: none; }
+  .quick-dock:has(.compare-dock:not([hidden])) .ai-assistant { flex: 0 0 46px; }
+  .compare-dock {
+    position: static;
+    transform: none;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .compare-dock-actions { width: 100%; gap: 5px; }
+  .compare-dock-actions .btn { min-height: 44px; padding-inline: 8px; }
+  .compare-dock-actions .btn-primary { flex: 1; justify-content: center; }
+
+  .ai-panel {
+    position: absolute;
+    inset: auto 8px calc(100% + 4px);
+    width: auto;
+    max-height: min(640px, calc(var(--visible-height, 100dvh) - var(--dock-space) - 12px));
+  }
+  .ai-messages { min-height: 0; overscroll-behavior: contain; }
+  .ai-suggestions { flex-wrap: nowrap; overflow-x: auto; }
+  .ai-chip { flex: none; min-height: 36px; }
+  .ai-send, .ai-panel-close { height: 44px; flex-basis: 44px; }
+  .ai-form input,
+  .sponsor-dialog :is(input, textarea), .submit-shop-dialog :is(input, textarea) { font-size: 16px; }
+
+  .offer-action-link,
+  .shop-stock-filter, .product-stock-filter, .workbench-tab, .active-tag { min-height: 40px; }
+  .group-toggle, .offer-action-link { justify-content: center; flex: 1; }
+  .offer-action-cell { flex-wrap: wrap; }
+  .guide-floating { bottom: var(--dock-space); }
+  .masthead-actions > :is(.nav-pill, .masthead-cta) { flex-shrink: 1; }
+  .masthead :is(#workbenchBtn, #langToggleBtn, #themeToggleBtn, #mobileMenu) { min-width: 40px; justify-content: center; }
+  .select-picker-options button, .multi-picker-button { min-height: 44px; }
+  .shop-card .shop-name-line h3 { overflow-wrap: anywhere; }
+  .sponsor-strip-arrow { min-width: 32px; min-height: 32px; }
+  .search-clear-btn { min-width: 38px; min-height: 38px; }
+  .offer-shop-btn, .offer-row .copy-inline-btn { min-height: 36px; }
+  .active-tag { max-width: 100%; overflow-wrap: anywhere; }
+  .hot-queries, .ai-suggestions { overscroll-behavior-x: contain; scrollbar-width: none; }
+  .compare-table th {
+    position: sticky;
+    left: 0;
+    min-width: 76px;
+    width: 76px;
+    background: var(--surface);
+    box-shadow: 1px 0 var(--border);
+  }
+  .compare-table td { min-width: 128px; overflow-wrap: anywhere; }
+  .compare-table :is(th, td) { padding: 9px 7px; }
+  .compare-table .mini-icon-btn, .modal-close { min-height: 40px; min-width: 40px; }
+  .quick-dock:has(.ai-panel:not([hidden])) { bottom: var(--keyboard-offset, 0px); }
+  .compare-table-wrap { overscroll-behavior-x: contain; }
+  .shop-card .integration-code, .shop-url-row .copy-inline-btn { min-height: 36px; }
+}
+
+@media (max-width: 380px) {
+  .masthead .workbench-label, .masthead-cta svg, .masthead-cta span[aria-hidden] { display: none; }
+  .mode-tab { flex-direction: column; gap: 2px; }
+  .mode-tab small { line-height: 1.1; }
+  .shop-name-line { padding-left: 41px; }
+  .wordmark-text strong { font-size: 12px; }
+  .masthead { column-gap: 3px; }
+  .wordmark { gap: 4px; }
+  .wordmark-mark { width: 28px; height: 28px; }
+  .masthead #langToggleBtn { padding-inline: 4px; }
+  .subtitle { text-wrap: balance; }
+  .quick-dock .ai-fab, .dock-shortcut { font-size: 13px; gap: 4px; }
+  .compare-dock-actions .btn { padding-inline: 5px; font-size: 12px; }
+  .search-controls-group .search-submit { padding-inline: 10px; }
+  .search-submit svg { display: none; }
+  .spotlight-headline h1 { font-size: 14px; }
+  .product-stock-filter { white-space: normal; }
+  .filter-selects { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filter-selects > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+@media (max-height: 460px) {
+  .ai-panel-title small, .ai-disclaimer, .ai-suggestions { display: none; }
 }

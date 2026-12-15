@@ -103,11 +103,23 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
     }
   }
 
-  try {
-    pet.hidden = localStorage.getItem(storageKey) === "1";
-  } catch {
-    pet.hidden = false;
+  // 小屏默认收起，页脚仍可主动唤回，且不改写桌面偏好。
+  const mobile = matchMedia("(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)");
+  function restoreVisibility() {
+    pet.hidden = mobile.matches;
+    if (!mobile.matches) {
+      try {
+        pet.hidden = localStorage.getItem(storageKey) === "1";
+      } catch {
+        // 隐私模式下使用默认状态。
+      }
+    }
   }
+  mobile.addEventListener("change", () => {
+    restoreVisibility();
+    rest();
+  });
+  restoreVisibility();
 
   document.addEventListener("visibilitychange", rest);
   reducedMotion.addEventListener("change", rest);

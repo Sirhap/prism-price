@@ -13,7 +13,7 @@
   const masthead = document.querySelector('.masthead');
   const stripHome = document.createComment('sponsor strip home');
   strip.before(stripHome);
-  const mobile = matchMedia('(max-width: 760px)');
+  const mobile = matchMedia('(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)');
   const positionStrip = () => {
     if (mobile.matches) masthead.before(strip);
     else stripHome.after(strip);

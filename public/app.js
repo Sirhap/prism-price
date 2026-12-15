@@ -1,3 +1,5 @@
+const phoneLayout = matchMedia("(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)");
+
 /**
  * 主分类顺序（与服务端 PRODUCT_GROUPS 对齐）
  */
@@ -671,11 +673,8 @@ const els = {
   workbenchBadge: document.querySelector("#workbenchBadge"),
   workbenchModal: document.querySelector("#workbenchModal"),
   workbenchBody: document.querySelector("#workbenchBody"),
-  wbCompareCount: document.querySelector("#wbCompareCount"),
-  wbFavCount: document.querySelector("#wbFavCount"),
   compareBar: document.querySelector("#compareBar"),
   compareDockItems: document.querySelector("#compareDockItems"),
-  compareDockCount: document.querySelector("#compareDockCount"),
   openCompareModalBtn: document.querySelector("#openCompareModalBtn"),
   clearCompareBtn: document.querySelector("#clearCompareBtn"),
   backToTopBtn: document.querySelector("#backToTopBtn"),
@@ -1155,12 +1154,13 @@ function renderWorkbenchIndicators() {
     els.workbenchBadge.hidden = totalCount === 0;
     els.workbenchBadge.textContent = String(totalCount);
   }
-  if (els.wbCompareCount) els.wbCompareCount.textContent = String(compareCount);
-  if (els.wbFavCount) els.wbFavCount.textContent = String(favCount);
+  // 切换语言会替换包含计数的 HTML，不能缓存旧节点。
+  document.getElementById("wbCompareCount").textContent = String(compareCount);
+  document.getElementById("wbFavCount").textContent = String(favCount);
 
   if (els.compareBar) {
     els.compareBar.hidden = compareCount === 0;
-    els.compareDockCount.textContent = String(compareCount);
+    document.getElementById("compareDockCount").textContent = String(compareCount);
     els.compareDockItems.textContent = state.compareItems.map((item) => item.name).join(" · ");
   }
 }
@@ -3228,6 +3228,11 @@ let composing = false;
 /** 仅显式提交才把输入草稿用于查询；同词在途请求不重复提交。 */
 function submitSearch() {
   if (composing) return;
+  if (phoneLayout.matches) {
+    els.searchInput.blur();
+    for (const fold of document.querySelectorAll(".mobile-fold[open]")) fold.open = false;
+    els.resultStatus.closest(".results-toolbar").scrollIntoView({ block: "start" });
+  }
   const nextQuery = els.searchInput.value.trim();
   const loading = state.mode === "shop" ? state.shopLoading : state.productLoading;
   if (loading && nextQuery === state.q) return;
@@ -3576,7 +3581,7 @@ function bindEvents() {
     }
     syncControlsFromState();
     syncStateToUrl();
-    if (matchMedia("(max-width: 760px)").matches) {
+    if (phoneLayout.matches) {
       const fold = els.brandChips?.closest("details");
       if (fold) fold.open = false;
     }
@@ -4074,6 +4079,7 @@ window.addEventListener("prism:langchange", () => {
         : L("搜索 ChatGPT Plus、Claude Pro、Codex、美区，或输入店铺名称…", "Search ChatGPT Plus, Claude Pro, Codex, US region, or shop name...");
   }
   syncDocumentTitle();
+  renderWorkbenchIndicators();
   renderHotQueries();
   syncControlsFromState();
   if (state.mode === "shop") {
@@ -4099,11 +4105,52 @@ window.addEventListener("prism:langchange", () => {
 (() => {
   const folds = [...document.querySelectorAll("details.mobile-fold")];
   if (folds.length === 0) return;
-  const mobile = matchMedia("(max-width: 760px)");
+  const menu = document.querySelector("#mobileMenu");
+  menu.addEventListener("click", () => {
+    menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));
+  });
+  // iOS 弹出键盘时仅可见视口缩小，固定底栏仍以布局视口为准。
+  const viewport = window.visualViewport;
+  const dock = document.querySelector(".quick-dock");
+  const updateKeyboardInset = () => {
+    if (!phoneLayout.matches || !viewport || viewport.scale !== 1) return;
+    const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+    dock.style.setProperty("--keyboard-offset", inset + "px");
+    dock.style.setProperty("--visible-height", viewport.height + "px");
+  };
+  viewport?.addEventListener("resize", updateKeyboardInset);
+  viewport?.addEventListener("scroll", () => {
+    if (!document.querySelector("#aiAssistantPanel").hidden) updateKeyboardInset();
+  });
+
+  const controls = els.productControlsWrap.parentElement;
+  const brandHome = els.brandRail.parentElement;
+  const filters = els.productControlsWrap.querySelector("details");
+  const brands = els.brandRail.querySelector("details");
+
+  document.querySelector("#jumpSearch").addEventListener("click", () => {
+    els.searchInput.focus({ preventScroll: true });
+    els.searchInput.scrollIntoView({ block: "center" });
+  });
+  document.querySelector("#jumpFilters").addEventListener("click", () => {
+    if (state.mode === "product") {
+      brands.open = false;
+      filters.open = true;
+      filters.querySelector("summary").focus({ preventScroll: true });
+    } else {
+      els.shopControlsWrap.querySelector(".select-picker-button, select:not(.select-picker-source)")?.focus({ preventScroll: true });
+    }
+    controls.scrollIntoView({ block: "start" });
+  });
+
   const remembered = new WeakMap();
   const apply = () => {
+    updateKeyboardInset();
+    // 复用同一组控件与事件，旋转屏幕时保留当前选择。
+    if (phoneLayout.matches) controls.prepend(els.brandRail);
+    else brandHome.prepend(els.brandRail);
     for (const fold of folds) {
-      if (!mobile.matches) {
+      if (!phoneLayout.matches) {
         fold.open = true;
         continue;
       }
@@ -4113,9 +4160,9 @@ window.addEventListener("prism:langchange", () => {
   };
   for (const fold of folds) {
     fold.addEventListener("toggle", () => {
-      if (mobile.matches) remembered.set(fold, fold.open);
+      if (phoneLayout.matches) remembered.set(fold, fold.open);
     });
   }
   apply();
-  mobile.addEventListener("change", apply);
+  phoneLayout.addEventListener("change", apply);
 })();
