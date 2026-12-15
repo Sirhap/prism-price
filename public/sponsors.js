@@ -10,17 +10,6 @@
   const stripTitle = document.querySelector('#sponsorStripTitle');
   const stripCount = document.querySelector('#sponsorStripCount');
   const stripSteps = [...document.querySelectorAll('#sponsorStrip [data-sponsor-step]')];
-  const masthead = document.querySelector('.masthead');
-  const stripHome = document.createComment('sponsor strip home');
-  strip.before(stripHome);
-  const mobile = matchMedia('(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)');
-  const positionStrip = () => {
-    if (mobile.matches && window.prismPhone) window.prismPhone.placeSponsor();
-    else if (mobile.matches) masthead.before(strip);
-    else stripHome.after(strip);
-  };
-  positionStrip();
-  mobile.addEventListener('change', positionStrip);
   const fixedLayout = document.querySelector('.sponsor-fixed-layout');
   const fixedSlots = [...document.querySelectorAll('[data-sponsor-placement]')];
   const wide = matchMedia('(min-width: 1200px)');

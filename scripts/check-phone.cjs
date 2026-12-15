@@ -38,7 +38,15 @@ async function verify(page, url) {
   await page.goto(url);
   await page.locator("#productList .ph-card").first().waitFor();
   await checkLayout(page, 390, 844);
+  const strip = page.locator(".ph > #sponsorStrip");
+  assert.equal(await strip.count(), 1);
   await shot("home");
+  await page.evaluate(() => window.scrollTo({ top: 360, behavior: "instant" }));
+  const banner = await strip.boundingBox();
+  if (banner) assert.equal(banner.y, 0, "赞助条应固定在顶部");
+  const sort = await page.locator(".ph-sort").boundingBox();
+  assert(sort.y >= (banner?.height ?? 0), "筛选栏不应被赞助条覆盖");
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   const pet = page.locator("#kunPet");
   await pet.waitFor();
   const petBox = await pet.boundingBox();
@@ -81,6 +89,7 @@ async function verify(page, url) {
   await page.setViewportSize({ width: 1280, height: 840 });
   await page.locator("#productList .product-row").first().waitFor();
   assert(await page.locator("#searchForm").isVisible());
+  assert.equal(await page.locator(".masthead #sponsorStrip").count(), 1);
   await checkLayout(page, 390, 844);
   assert.equal(await page.innerText(".ph-nav em"), "1");
   assert.equal(await page.locator("[data-fav-product]").first().getAttribute("aria-pressed"), "true");

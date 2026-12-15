@@ -2651,7 +2651,6 @@ function renderProducts(append = false) {
 
   if (items.length === 0) {
     els.productList.innerHTML = "";
-    window.prismPhone?.placeSponsor();
     els.productEmpty.hidden = false;
     els.loadMoreWrap.hidden = true;
     return;
@@ -2665,7 +2664,6 @@ function renderProducts(append = false) {
     els.productList.innerHTML = items.map(renderProductRow).join("");
   }
 
-  window.prismPhone?.placeSponsor();
   if (state.page < totalPages && items.length < total) {
     els.loadMoreWrap.hidden = false;
     els.loadMoreBtn.textContent = L(
@@ -2838,7 +2836,6 @@ function renderShops(append = false) {
 
   if (shops.length === 0) {
     els.shopList.innerHTML = "";
-    window.prismPhone?.placeSponsor();
     els.shopEmpty.hidden = false;
     els.shopLoadMoreWrap.hidden = true;
     return;
@@ -2912,7 +2909,6 @@ function renderShops(append = false) {
     els.shopList.innerHTML = cardsHtml;
   }
 
-  window.prismPhone?.placeSponsor();
   if (state.shopPage < totalPages && shops.length < total) {
     els.shopLoadMoreWrap.hidden = false;
     els.shopLoadMoreBtn.textContent = L(

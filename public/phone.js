@@ -161,16 +161,6 @@
       <p class="ph-note">${L("报价仅供参考，实际价格与库存以店铺页面为准", "Verify price and availability with the store.")}</p>`;
   }
 
-  function placeSponsor() {
-    const list = state.mode === "product" ? els.productList : els.shopList;
-    const second = list.querySelector(".ph-card + .ph-card");
-    if (second) {
-      if (second.nextElementSibling !== strip) second.after(strip);
-    } else {
-      list.after(strip);
-    }
-  }
-
   const brands = ["ChatGPT", "Claude", "Gemini", "Codex", "all"];
   // 一次请求会多次更新加载状态。控件未变化时保留节点和键盘焦点。
   const rendered = new WeakMap();
@@ -332,18 +322,19 @@
   });
 
   // 记录原位置以便横竖屏或窗口变化时还原桌面，保留输入值和监听器。
-  function move(node, target) {
+  function move(node, target, before = null) {
     const slot = document.createComment("desktop");
     node.before(slot);
     locations.set(node, slot);
-    target.append(node);
+    target.insertBefore(node, before);
   }
 
   function mount() {
     desktop.before(root);
     desktop.hidden = true;
     document.body.classList.add("phone");
-    window.prismPhone = { product, shop, sync, openOffers, refreshOffers, placeSponsor, showResults };
+    window.prismPhone = { product, shop, sync, openOffers, refreshOffers, showResults };
+    move(strip, root, root.firstChild);
     move(search, find(".ph-search"));
     move(els.brandRail, find(".ph-options"));
     move(controls, find(".ph-options"));
@@ -355,7 +346,6 @@
     move(document.querySelector(".site-footer"), find(".ph-feed"));
     renderFilterControls();
     sync();
-    placeSponsor();
   }
 
   function unmount() {

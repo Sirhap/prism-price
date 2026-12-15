@@ -193,9 +193,49 @@ html .ph .ph-tile[data-brand]:has(.brand-logo) {
 .ph-shopfoot { border-top: 1px solid var(--border); padding-top: 5px; margin-top: 12px; color: var(--text-muted); font-size: 13px; }
 .ph-shopfoot b { color: var(--text); }
 .ph-shopfoot button { color: var(--accent); font-weight: 600; min-height: 40px; }
-.ph #sponsorStrip { border: 0; border-radius: 0; background: none; padding: 0 4px; gap: 5px; }
-.ph .sponsor-strip-tag { background: transparent; box-shadow: none; color: var(--text-muted); border: 1px solid var(--border-strong); border-radius: 5px; }
-.ph .sponsor-strip-title { font-weight: 500; color: var(--text-muted); }
+/* 无有效轮播时，筛选栏直接贴顶，不保留空白。 */
+.ph { --sponsor-height: calc(44px + env(safe-area-inset-top)); }
+.ph > #sponsorStrip:not([hidden]) ~ .ph-sort { top: var(--sponsor-height); }
+.ph > #sponsorStrip {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  height: var(--sponsor-height);
+  padding: env(safe-area-inset-top) 7px 0 12px;
+  gap: 5px;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(105deg, #4126b6, #593de1 48%, #2255c6);
+  box-shadow: 0 2px 8px rgb(39 28 136 / 16%);
+}
+.ph .sponsor-strip-tag {
+  gap: 4px;
+  height: 25px;
+  padding: 0 8px;
+  background: #ffdf70;
+  color: #382365;
+  font-size: 12px;
+  letter-spacing: 0;
+}
+.ph .sponsor-strip-tag::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 8h5l11-5v16L7 14H2zM4 15h4l2 6H6z'/%3E%3Cpath d='M21 8q3 3 0 6' stroke='black' stroke-width='2' fill='none'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.ph .sponsor-strip-link { color: white; padding-block: 12px; margin-inline: 4px; font-size: 13px; font-weight: 700; }
+.ph .sponsor-strip-arrow {
+  width: 34px;
+  height: 36px;
+  border-radius: 11px;
+  border: 1px solid #ffffff45;
+  background: #ffffff20;
+  color: white;
+  font-size: 21px;
+}
+.ph .sponsor-strip-arrow:active { background: #ffffff50; }
+.ph .sponsor-strip-link:focus-visible { outline-color: #ffdf70; }
 .ph .sponsor-strip-count { display: none; }
 .ph .ref-price-banner { margin-bottom: 10px; flex-wrap: wrap; }
 .ph .load-more-wrap button { min-height: 46px; width: 100%; }

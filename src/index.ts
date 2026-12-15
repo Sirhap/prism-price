@@ -20,7 +20,7 @@ const HOME_ASSET_PRELOADS = [
   '</styles.css?v=brands-1>; rel=preload; as=style',
   '</i18n.js?v=phone-1>; rel=preload; as=script',
   '</select-picker.js?v=20261119-dropdowns>; rel=preload; as=script',
-  '</app.js?v=pet-2>; rel=preload; as=script',
+  '</app.js?v=top-ad-1>; rel=preload; as=script',
 ].join(", ");
 
 /** Only preload list requests that match the exact default URL built by app.js. */
