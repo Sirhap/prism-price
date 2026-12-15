@@ -20,9 +20,6 @@
     share: "M9 8H5v13h14V8h-4M12 14V2M7 7l5-5 5 5",
     add: "M14 3H4v18h16V10M13 4h8m-4-3v7M8 12h7m-7 4h5",
     promote: "M3 9h5l11-5v16L8 15H3ZM6 15l2 6h3l-2-6M22 10v4",
-    external: "M6 18 18 6M7 6h11v11",
-    book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
-    grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
     close: "M5 5l14 14M19 5 5 19",
   };
   const icon = (key, width = 20) =>
@@ -262,35 +259,11 @@
         </button>`).join("")}</div>`;
   }
 
-  /** 工具入口按配置顺序展示。外站只允许 HTTPS，不转发搜索词或用户数据。 */
   function renderTools() {
-    const groups = [
-      [L("比价助手", "Price research"), [
-        ["grid", L("品牌目录", "Brands"), L("按品牌浏览订阅与套餐", "Browse subscriptions by brand"), "/catalog/brands/"],
-        ["book", L("比价指南", "Price guide"), L("了解报价、库存与筛选规则", "How prices and filters work"), "/guide/"],
-      ]],
-      [L("店铺与货源", "Stores and suppliers"), [
-        ["shop", L("店铺目录", "Store directory"), L("浏览已收录的店铺", "Explore listed stores"), "/catalog/shops/"],
-        ["tools", L("店铺对接码", "Supplier codes"), L("查找可对接的货源", "Find suppliers with integration codes"), "/catalog/integration-codes/"],
-        ["add", L("联动小铺开店", "Open a store"), L("前往外部网站注册", "Register on an external site"), "/go/open-store"],
-      ]],
-    ];
-    const sections = groups.map(([heading, items]) => {
-      const links = items.map(([glyph, title, note, path]) => {
-        const url = new URL(path, location.origin);
-        const external = url.origin !== location.origin || path === "/go/open-store";
-        if (url.origin !== location.origin && url.protocol !== "https:") return "";
-        return `<a class="ph-row" href="${escapeHtml(url.href)}" ${external ? 'target="_blank" rel="noopener noreferrer"' : ""}>
-          ${symbol(glyph)}<span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(note)}</small></span>
-          ${external ? `<b>${L("外站", "External")}</b>` : ""}${icon(external ? "external" : "next", 17)}
-        </a>`;
-      }).join("");
-      return `<h3>${heading}</h3><div class="ph-group">${links}</div>`;
-    }).join("");
     updateButtons(tools, `<h1>${L("工具箱", "Tools")}</h1>
       <button class="ph-feature" data-action="ai">${icon("ai", 32)}
         <span><strong>${L("AI 帮找", "Ask AI")}</strong><small>${L("说出预算和需求，查找合适的报价", "Find offers within your budget")}</small></span>
-        ${icon("next", 20)}</button>${sections}`);
+        ${icon("next", 20)}</button>`);
   }
 
   function toggleTools(show) {

@@ -348,7 +348,7 @@ html .ph .ph-tile[data-brand]:has(.brand-logo) {
 .ph-tools, .ph-sheet[data-kind="menu"] { background: var(--bg); }
 .ph-tools { padding: 16px 16px 28px; }
 .ph-tools h1 { margin-bottom: 16px; font-size: 23px; }
-.ph-tools h3, .ph-sheet[data-kind="menu"] h3 {
+.ph-sheet[data-kind="menu"] h3 {
   margin: 20px 4px 9px;
   font-size: 13px;
   color: var(--text-muted);
@@ -379,7 +379,7 @@ html .ph .ph-tile[data-brand]:has(.brand-logo) {
 }
 .ph-pet-symbol, .ph-promote-symbol { background: #fff0dc; color: #b9580b; }
 .ph-language-symbol, .ph-shop-symbol { background: #d8f6f0; color: #007c6c; }
-.ph-share-symbol, .ph-add-symbol, .ph-grid-symbol { background: #e5efff; color: #285acc; }
+.ph-share-symbol, .ph-add-symbol { background: #e5efff; color: #285acc; }
 .ph .ph-row, .ph .ph-feature {
   width: 100%;
   display: flex;
@@ -398,7 +398,6 @@ html .ph .ph-tile[data-brand]:has(.brand-logo) {
 .ph-row strong, .ph-feature strong { display: block; font-size: 15px; font-weight: 650; }
 .ph-row small, .ph-feature small { display: block; margin-top: 3px; }
 .ph-row > svg { color: var(--text-muted); }
-.ph-row b { color: var(--accent); background: var(--ph-tint); padding: 3px 6px; border-radius: 6px; font-size: 11px; }
 .ph-switch { margin-left: auto; width: 42px; padding: 3px; background: var(--border-strong); border-radius: 22px; }
 .ph-switch::before { content: ""; display: block; width: 19px; height: 19px; background: white; border-radius: 50%; box-shadow: var(--shadow-xs); }
 [aria-checked="true"] .ph-switch { background: #5144df; }

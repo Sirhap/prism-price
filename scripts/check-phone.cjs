@@ -85,10 +85,11 @@ async function verify(page, url) {
   await tap("[data-compare-product]");
   await action("tools");
   await page.locator(".ph-tools").waitFor();
-  const outbound = page.locator('.ph-tools a[href$="/go/open-store"]');
-  assert.equal(await outbound.getAttribute("target"), "_blank");
-  assert.match(await outbound.getAttribute("rel"), /noopener/);
+  assert.equal(await page.locator(".ph-tools :is(a, button)").count(), 1);
   await shot("tools");
+  await tap('.ph-tools [data-action="ai"]');
+  await page.locator("#aiAssistantPanel").waitFor();
+  await tap("#aiAssistantClose");
   await action("product");
   await action("library");
   assert.equal(await page.innerText("#wbCompareCount"), "1");
