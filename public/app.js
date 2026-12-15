@@ -248,7 +248,7 @@ const STORAGE_KEYS = {
   viewMode: "ldxp_view_mode_v1",
 };
 
-/** 18 个分类与品牌的专属主题色与矢量图标体系 */
+/** 分类和品牌的主题色，同时用于商品卡与筛选标签。 */
 const GROUP_VISUAL_META = {
   all: { color: "#4f46e5", bg: "rgba(79, 70, 229, 0.12)" },
   ChatGPT: { color: "#0d9488", bg: "rgba(13, 148, 136, 0.13)" },
@@ -267,6 +267,8 @@ const GROUP_VISUAL_META = {
   社交会员: { color: "#c026d3", bg: "rgba(192, 38, 211, 0.13)" },
   网盘服务: { color: "#0284c7", bg: "rgba(2, 132, 199, 0.13)" },
   生活优惠: { color: "#ea580c", bg: "rgba(234, 88, 12, 0.13)" },
+  Kimi: { color: "#2563eb", bg: "rgba(37, 99, 235, 0.13)" },
+  组合会员: { color: "#475569", bg: "rgba(71, 85, 105, 0.14)" },
   Muse: { color: "#7c3aed", bg: "rgba(124, 58, 237, 0.13)" },
   千问: { color: "#2563eb", bg: "rgba(37, 99, 235, 0.13)" },
   MiniMax: { color: "#ea580c", bg: "rgba(234, 88, 12, 0.13)" },
@@ -289,17 +291,38 @@ const GROUP_VISUAL_META = {
   其它: { color: "#64748b", bg: "rgba(100, 116, 139, 0.13)" },
 };
 
+// 文件名只从本地白名单选取。图标来源和许可见 public/brands/NOTICE.txt。
+const BRAND_LOGOS = new Map([
+  ["ChatGPT", "openai"],
+  ["Codex", "codex"],
+  ["Claude", "claude"],
+  ["Gemini", "gemini"],
+  ["Grok", "grok"],
+  ["Cursor", "cursor"],
+  ["Kiro", "kiro"],
+  ["Antigravity", "antigravity"],
+  ["DeepSeek", "deepseek"],
+  ["Kimi", "kimi"],
+  ["Muse", "muse"],
+  ["智谱", "zhipu"],
+  ["Augment", "augment"],
+  ["Perplexity", "perplexity"],
+  ["千问", "qwen"],
+  ["MiniMax", "minimax"],
+  ["组合会员", "xai"],
+]);
+
+/** 品牌图标旁始终有可读名称，避免读屏重复朗读。 */
+function brandLogoHtml(groupKey) {
+  const file = BRAND_LOGOS.get(groupKey);
+  return file ? `<img class="brand-logo" src="/brands/${file}.svg" width="16" height="16" alt="" decoding="async">` : "";
+}
+
 const GROUP_ICONS = {
-  all: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg>',
-  ChatGPT: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2a4.5 4.5 0 0 1 4 6.5L12 11 8 8.5A4.5 4.5 0 0 1 12 2z"/><path d="M20.66 7a4.5 4.5 0 0 1-3.63 6.72L13 12l3-4.33A4.5 4.5 0 0 1 20.66 7z"/><path d="M20.66 17a4.5 4.5 0 0 1-7.63.22L12 13l4.66-.28A4.5 4.5 0 0 1 20.66 17z"/><path d="M12 22a4.5 4.5 0 0 1-4-6.5L12 13l4 2.5A4.5 4.5 0 0 1 12 22z"/><path d="M3.34 17a4.5 4.5 0 0 1 3.63-6.72L11 12l-3 4.33A4.5 4.5 0 0 1 3.34 17z"/><path d="M3.34 7a4.5 4.5 0 0 1 7.63-.22L12 11l-4.66.28A4.5 4.5 0 0 1 3.34 7z"/></svg>',
-  Codex: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
-  Claude: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>',
-  Gemini: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.5 4.5 4.5 8.5 9 9-4.5.5-8.5 4.5-9 9-.5-4.5-4.5-8.5-9-9 4.5-.5 8.5-4.5 9-9z"/></svg>',
-  Grok: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><line x1="4" y1="20" x2="20" y2="4"/></svg>',
-  Cursor: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="4 4 20 11 13 13 11 20 4 4"/></svg>',
-  Kiro: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
-  Antigravity: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-25 12 12)"/></svg>',
-  DeepSeek: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2-4 6-7 11-7 4 0 7 2 9 5-2 3-5 5-9 5-5 0-9-3-11-3z"/><circle cx="15" cy="10" r="1"/></svg>',
+  all: '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z"/></svg>',
+  AI视频: '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM16 10l6-4v12l-6-4"/></svg>',
+  AI绘图: '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l5-5 4 4 5-6 4 5M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0"/></svg>',
+  AI音乐: '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13M9 9l12-2M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M21 16a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>',
   AI创作: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3V9z"/></svg>',
   中转: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5L10.5 15.5M15.5 7.5L13.5 15.5M9 6h6"/></svg>',
   虚拟卡: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>',
@@ -311,12 +334,13 @@ const GROUP_ICONS = {
 };
 
 function getGroupIconHtml(groupKey) {
-  const aliases = { Muse: "ChatGPT", 千问: "DeepSeek", MiniMax: "DeepSeek", 社交会员: "影音会员", 接码服务: "手机卡", 云手机: "手机卡", 软件工具: "工具教程", 数字素材: "AI创作", AI视频: "AI创作", AI绘图: "AI创作", AI音乐: "AI创作", 手机卡: "虚拟卡", 游戏商品: "其它" };
-  return GROUP_ICONS[groupKey] || GROUP_ICONS[aliases[groupKey]] || GROUP_ICONS["其它"];
+  const aliases = { 社交会员: "影音会员", 接码服务: "手机卡", 云手机: "手机卡", 软件工具: "工具教程", 数字素材: "AI创作", 手机卡: "虚拟卡", 游戏商品: "其它" };
+  const key = Object.hasOwn(GROUP_ICONS, groupKey) ? groupKey : aliases[groupKey];
+  return brandLogoHtml(groupKey) || GROUP_ICONS[key] || GROUP_ICONS["其它"];
 }
 
 function getGroupBrandStyle(groupKey) {
-  const meta = GROUP_VISUAL_META[groupKey] || GROUP_VISUAL_META["其它"];
+  const meta = Object.hasOwn(GROUP_VISUAL_META, groupKey) ? GROUP_VISUAL_META[groupKey] : GROUP_VISUAL_META["其它"];
   return `--brand-color:${meta.color};--brand-bg:${meta.bg};--card-brand-color:${meta.color};`;
 }
 

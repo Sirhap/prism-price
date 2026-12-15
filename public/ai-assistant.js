@@ -91,6 +91,7 @@
     const badge = document.createElement("span");
     badge.className = brand ? "ai-badge ai-badge-brand" : "ai-badge";
     badge.textContent = text;
+    if (brand) badge.insertAdjacentHTML("afterbegin", brandLogoHtml(text));
     return badge;
   }
 

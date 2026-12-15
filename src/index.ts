@@ -17,10 +17,10 @@ import { handleAiRequest } from "./routes/ai";
 import { applyHtmlLocale, handleLocaleApi, isLocalizedHtmlPath, resolveRequestLocale } from "./i18n/locale";
 
 const HOME_ASSET_PRELOADS = [
-  '</styles.css?v=phone-1>; rel=preload; as=style',
+  '</styles.css?v=brands-1>; rel=preload; as=style',
   '</i18n.js?v=phone-1>; rel=preload; as=script',
   '</select-picker.js?v=20261119-dropdowns>; rel=preload; as=script',
-  '</app.js?v=phone-1>; rel=preload; as=script',
+  '</app.js?v=brands-1>; rel=preload; as=script',
 ].join(", ");
 
 /** Only preload list requests that match the exact default URL built by app.js. */

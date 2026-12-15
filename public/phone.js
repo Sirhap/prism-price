@@ -85,7 +85,7 @@
   function shop(s) {
     const id = escapeHtml(s.id);
     const categories = (s.mainCategories || []).slice(0, 3).map((c) =>
-      `<span>${escapeHtml(formatGroupLabel(c.group))}</span>`).join("");
+      `<span>${brandLogoHtml(c.group)}${escapeHtml(formatGroupLabel(c.group))}</span>`).join("");
     return `<article class="ph-card" data-shop-key="${id}">
       <div class="ph-info">
         <span class="ph-tile" style="background:${shopAvatarGradient(s.shopName)}">${escapeHtml(shopInitialChar(s.shopName))}</span>

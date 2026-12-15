@@ -39,6 +39,15 @@ async function verify(page, url) {
   await page.locator("#productList .ph-card").first().waitFor();
   await checkLayout(page, 390, 844);
   await shot("home");
+  await tap('[data-brand-key="all"]');
+  const logos = await page.locator("#brandRail .brand-logo").evaluateAll(async images => {
+    await Promise.all(images.map(image => image.decode()));
+    return images.map(image => image.currentSrc);
+  });
+  assert(logos.length > 0, "品牌列表未显示标志");
+  assert.equal(new Set(logos).size, logos.length, "不同品牌不应使用同一标志");
+  await shot("brands");
+  await action("close");
   await tap(".ph-bottom .ph-quote");
   await page.locator(".ph-offer").first().waitFor();
   await shot("offers");
