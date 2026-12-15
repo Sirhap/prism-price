@@ -2,15 +2,15 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
   <meta name="robots" content="noindex,nofollow">
   <title>管理后台 · 棱镜比价</title>
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css?v=ai-stream-1">
-  <link rel="stylesheet" href="/admin/admin.d07cfc0a2449.css">
+  <link rel="stylesheet" href="/admin/admin.31ab676e3335.css">
   <script src="/ai-markdown.js?v=md-1" defer></script>
   <script src="/ai-stream.js?v=ai-stream-1" defer></script>
-  <script type="module" src="/admin/admin.33512df7c52c.js"></script>
+  <script type="module" src="/admin/admin.bab36e7cca8a.js"></script>
 </head>
 <body>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
@@ -29,16 +29,26 @@
 <div id="dashboard" class="admin-workspace" hidden>
   <aside class="admin-sidebar">
     <div class="sidebar-top">
-      <a class="admin-brand" href="/"><span>✦</span><div>棱镜比价<small>PRISM / 管理后台</small></div></a>
+      <a class="admin-brand" href="/"><span><span class="admin-brand-desktop-mark" aria-hidden="true">✦</span><svg class="admin-brand-mobile-mark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 2.5 18 12 22l9.5-4L12 2Zm0 0v20m-9.5-4 9.5-4 9.5 4"/></svg></span><div>棱镜比价<small>PRISM / 管理后台</small></div></a>
+      <div class="admin-mobile-tools">
+        <button type="button" id="mobileAdminAiToggle" class="mobile-admin-ai-trigger" aria-expanded="false" aria-haspopup="dialog" aria-controls="adminAiPanel"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3c.85 5.5 2.14 7 7 8-4.86 1-6.15 2.5-7 8-.85-5.5-2.14-7-7-8 4.86-1 6.15-2.5 7-8Zm9 0v5m2.5-2.5h-5m4 10v4m-2-2h4"/></svg><span>AI 助手</span></button>
+        <details id="adminMobileAccount" class="admin-mobile-account">
+          <summary aria-label="账户与快捷操作"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/></svg></summary>
+          <div class="admin-mobile-account-menu">
+            <a href="/" target="_blank" rel="noopener noreferrer">打开前台 ↗</a>
+            <button type="button" id="adminMobileLogout">退出登录</button>
+          </div>
+        </details>
+      </div>
     </div>
     <nav aria-label="后台导航">
-      <button type="button" class="admin-nav-item" data-group="overview" data-panel="overview"><span class="nav-symbol" aria-hidden="true">◈</span><span><strong>工作台</strong><small>核心指标与健康摘要</small></span></button>
+      <button type="button" class="admin-nav-item" data-group="overview" data-panel="overview"><span class="nav-symbol" aria-hidden="true">◈</span><svg class="admin-mobile-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h7v7H3zm11 0h7v7h-7zM3 15h7v6H3zm11 0h7v6h-7z"/></svg><span><strong>工作台</strong><small>核心指标与健康摘要</small></span></button>
       <p class="nav-section-label">运营</p>
-      <button type="button" class="admin-nav-item" data-group="analytics" data-panel="visits"><span class="nav-symbol" aria-hidden="true">◔</span><span><strong>数据分析</strong><small>流量访客 · 平台品牌</small></span></button>
-      <button type="button" class="admin-nav-item" data-group="shops" data-panel="ranking"><span class="nav-symbol" aria-hidden="true">▤</span><span><strong>店铺与同步</strong><small>店铺管理 · 商品同步</small></span></button>
-      <button type="button" class="admin-nav-item" data-group="sponsors" data-panel="sponsors"><span class="nav-symbol" aria-hidden="true">◇</span><span><strong>赞助推广</strong><small>投放与授权码</small></span></button>
+      <button type="button" class="admin-nav-item" data-group="analytics" data-panel="visits"><span class="nav-symbol" aria-hidden="true">◔</span><svg class="admin-mobile-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16M8 15l4-5 4 2 4-6"/></svg><span><strong>数据分析</strong><small>流量访客 · 平台品牌</small></span></button>
+      <button type="button" class="admin-nav-item" data-group="shops" data-panel="ranking"><span class="nav-symbol" aria-hidden="true">▤</span><svg class="admin-mobile-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l2-5h14l2 5v2a2.25 2.25 0 0 1-4.5 0 2.25 2.25 0 0 1-4.5 0 2.25 2.25 0 0 1-4.5 0 2.25 2.25 0 0 1-4.5 0V9Zm2 4v7h14v-7M10 20v-5h4v5"/></svg><span><strong>店铺与同步</strong><small>店铺管理 · 商品同步</small></span></button>
+      <button type="button" class="admin-nav-item" data-group="sponsors" data-panel="sponsors"><span class="nav-symbol" aria-hidden="true">◇</span><svg class="admin-mobile-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3h4l10 4V6L7 10H3Zm4 3v3l2 3h3l-2-5m10-6 2-2m-2 7h2"/></svg><span><strong>赞助推广</strong><small>投放与授权码</small></span></button>
       <p class="nav-section-label">系统</p>
-      <button type="button" class="admin-nav-item" data-group="system" data-panel="settings"><span class="nav-symbol" aria-hidden="true">⚙</span><span><strong>系统设置</strong><small>站点配置 · 账号安全</small></span></button>
+      <button type="button" class="admin-nav-item" data-group="system" data-panel="settings"><span class="nav-symbol" aria-hidden="true">⚙</span><svg class="admin-mobile-nav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3h4l.6 2.2a7 7 0 0 1 1.4.8l2.2-.6 2 3.3-1.6 1.7a7 7 0 0 1 0 2l1.6 1.7-2 3.3-2.2-.6a7 7 0 0 1-1.4.8L14 20h-4l-.6-2.4a7 7 0 0 1-1.4-.8l-2.2.6-2-3.3 1.6-1.7a7 7 0 0 1 0-2L3.8 8.7l2-3.3L8 6a7 7 0 0 1 1.4-.8L10 3Zm2 6a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg><span><strong>系统设置</strong><small>站点配置 · 账号安全</small></span></button>
     </nav>
     <div class="sidebar-bottom">
       <a href="/" target="_blank" rel="noopener">打开前台 ↗</a>
@@ -49,7 +59,8 @@
     <header class="workspace-header">
       <div class="workspace-title-group">
         <p id="panelEyebrow" class="admin-kicker">工作台</p>
-        <h1 id="panelTitle">工作台</h1>
+        <h1 id="panelTitle" tabindex="-1">工作台</h1>
+        <p class="admin-mobile-overview-kicker">北京时间 · 核心运行概览</p>
         <p id="panelDescription" class="muted">全站核心运行概览</p>
       </div>
       <div class="workspace-header-actions">
@@ -64,11 +75,12 @@
         <button id="refreshOverview" class="btn btn-secondary" type="button">↻ 刷新概览</button>
       </div>
       <div class="metric-grid">
+        <p class="admin-mobile-kpi-heading">核心指标</p>
         <button class="metric" data-panel="visits"><small>今日访问量</small><strong id="metricVisits">—</strong><span id="metricVisitsSub">加载中…</span></button>
         <button class="metric" data-panel="visits"><small>近 30 天访问</small><strong id="metricVisits30d">—</strong><span id="metricVisits30dSub">加载中…</span></button>
-        <button class="metric" data-panel="ranking"><small>已收录店铺</small><strong id="metricShops">—</strong><span id="metricShopsSub">查看店铺管理 ↗</span></button>
+        <button class="metric metric-lead metric-lead-shops" data-panel="ranking"><small>已收录店铺</small><strong id="metricShops">—</strong><span id="metricShopsSub">查看店铺管理 ↗</span></button>
         <button class="metric" data-panel="catalog"><small>在售商品组 / 报价</small><strong id="metricGroups">—</strong><span id="metricGroupsSub">查看品牌与平台 ↗</span></button>
-        <button class="metric" data-jump-sync="error"><small>同步健康度</small><strong id="metricSyncHealth">—</strong><span id="metricSyncHealthSub">筛选异常店铺 ↗</span></button>
+        <button class="metric metric-lead metric-lead-sync" data-jump-sync="error"><small>同步健康度</small><strong id="metricSyncHealth">—</strong><span id="metricSyncHealthSub">筛选异常店铺 ↗</span></button>
         <button class="metric" data-jump-filter="has-code"><small>对接码覆盖</small><strong id="metricIntegrationCodes">—</strong><span id="metricIntegrationCodesSub">筛选已填店铺 ↗</span></button>
       </div>
       <div class="overview-grid">
@@ -108,13 +120,13 @@
         <div class="card-head">
           <div class="card-head-title">
             <h2>最近 30 天每日访问量</h2>
-            <p class="muted">悬停柱状条可查看对应日期、实际访客人数与访问次数</p>
+            <p class="muted">悬停柱状条可查看详情；也可展开下方列表查看日期、访客人数与访问次数</p>
           </div>
         </div>
         <div id="visitTrendChart" class="trend-chart" aria-label="最近 30 天访问量柱状图"></div>
         <details class="visit-details">
           <summary>查看按日访问次数与实际人数（IP 去重）</summary>
-          <div id="visitHistory" aria-live="polite">正在加载…</div>
+          <div id="visitHistory" role="region" aria-label="按日访问明细" tabindex="0" aria-live="polite">正在加载…</div>
         </details>
       </section>
       <section class="admin-card visit-insights-card" aria-label="访客分布与访问记录筛选">
@@ -166,7 +178,8 @@
             <p class="muted" id="visitLogsHint">按访问时间倒序展示筛选范围内的最新 50 条</p>
           </div>
         </div>
-        <div id="visitRecentLogs" class="visit-logs-wrap" aria-live="polite">正在加载…</div>
+        <p id="visitScrollHint" class="mobile-table-hint muted">左右滑动查看完整访问记录。</p>
+        <div id="visitRecentLogs" class="visit-logs-wrap" role="region" aria-label="最近访问记录表" aria-describedby="visitScrollHint" tabindex="0" aria-live="polite">正在加载…</div>
       </section>
       <section class="admin-card crawler-access-card">
         <div class="card-head">
@@ -175,7 +188,8 @@
             <p class="muted">按所选时间范围展示最新 50 条。搜索引擎可抓取公开页面和站点地图，公开 API 拦截可识别的爬虫和脚本。</p>
           </div>
         </div>
-        <div id="crawlerAccessLogs" class="visit-logs-wrap" aria-live="polite">正在加载…</div>
+        <p id="crawlerScrollHint" class="mobile-table-hint muted">左右滑动可查看处理结果和操作。</p>
+        <div id="crawlerAccessLogs" class="visit-logs-wrap" role="region" aria-label="爬虫访问与拦截表" aria-describedby="crawlerScrollHint" tabindex="0" aria-live="polite">正在加载…</div>
         <details class="visit-details">
           <summary id="crawlerBlocklistTitle">手动 IP 黑名单</summary>
           <div id="crawlerBlocklist" aria-live="polite"></div>
@@ -354,7 +368,7 @@
         </div>
       </section>
       <dialog id="sponsorRecordDialog" class="admin-card sponsor-record-dialog" aria-labelledby="sponsorRecordHeading">
-        <h2 id="sponsorRecordHeading">赞助详情</h2>
+        <h2 id="sponsorRecordHeading" tabindex="-1">赞助详情</h2>
         <a id="sponsorRecordImageLink" class="sponsor-record-image" target="_blank" rel="noopener noreferrer" aria-label="在新窗口查看原图" hidden>
           <img id="sponsorRecordImage" alt="赞助图片">
         </a>
@@ -484,7 +498,7 @@
   </button>
   <section id="adminAiPanel" class="admin-ai-panel" role="dialog" aria-labelledby="adminAiTitle" hidden>
     <header class="admin-ai-head">
-      <div class="admin-ai-title"><strong id="adminAiTitle">AI 助手</strong><small>模型直连 · 不限速</small></div>
+      <div class="admin-ai-title"><strong id="adminAiTitle" tabindex="-1">AI 助手</strong><small>模型直连 · 不限速</small></div>
       <div class="ai-panel-actions">
         <button id="adminAiNewChat" class="ai-new-chat" type="button" title="清空当前对话" disabled>新对话</button>
         <button id="adminAiClose" class="admin-ai-close" type="button" aria-label="关闭">×</button>

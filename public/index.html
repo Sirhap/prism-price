@@ -20,8 +20,8 @@
     <meta name="theme-color" content="#4f46e5" />
     <title>棱镜比价 | AI 订阅与数字商品多店比价 · 卡网店铺收录与对接码导航</title>
     <link rel="icon" href="/favicon.svg?v=20261113-push-only2" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.svg?v=20261113-push-only2" />
-    <link rel="manifest" href="/site.webmanifest?v=20261113-push-only2" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest?v=install-1" />
     <script>
       (() => {
         try {
@@ -33,11 +33,12 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=ai-stream-1" />
-    <link rel="stylesheet" href="/phone.css?v=tools-tab-2" />
+    <link rel="stylesheet" href="/styles.css?v=tools-workbench-1" />
+    <link rel="stylesheet" href="/phone.css?v=tools-workbench-1" />
+    <link rel="stylesheet" href="/pwa-install.css?v=install-1" />
     <link rel="stylesheet" href="/kun-pet.css?v=pet-2" />
     <link rel="stylesheet" href="/desktop.css?v=desktop-a-1" media="(min-width: 1041px)" />
-    <script src="/i18n.js?v=ai-chat-1" defer></script>
+    <script src="/i18n.js?v=tools-workbench-1" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
     <script src="/app.js?v=tools-tab-2" defer></script>
   </head>
@@ -259,24 +260,55 @@
         </div>
       </header>
 
-      <!-- 手机与桌面共用一个工具面板。插图采用本站静态资源，不预先请求外站。 -->
+      <!-- 工具示意采用本站静态资源，只有用户触发外链才访问外站。 -->
       <section id="toolsView" class="tools-view" role="tabpanel" aria-labelledby="toolsTab" hidden>
-        <h1 id="toolsTitle" data-i18n="home.tabTools">工具</h1>
+        <div class="tools-heading">
+          <h1 id="toolsTitle" data-i18n="home.tabTools">工具</h1>
+          <p data-i18n="home.toolsIntro">找报价，做素材。按手头要做的事选工具。</p>
+        </div>
         <div class="tool-items">
-          <button class="tool-item" type="button" data-action="ai" aria-haspopup="dialog" aria-controls="aiAssistantPanel">
-            <span class="tool-art"><img src="/tools/compare.svg" loading="lazy" width="300" height="148" alt="" /></span>
-            <span class="tool-category" data-i18n="home.toolsAiCategory">站内比价</span>
-            <strong data-i18n="home.toolsAi">AI 帮找</strong>
-            <span class="tool-description" data-i18n="home.toolsAiHint">说出你想找的商品、套餐和预算，从已收录的店铺中筛选报价，比较价格和库存。</span>
-            <span class="tool-link"><span data-i18n="home.toolsAiOpen">开始提问</span><span aria-hidden="true">→</span></span>
-          </button>
-          <a class="tool-item tool-frames" href="https://xframe-work.sirhao.top/" target="_blank" rel="noopener noreferrer">
-            <span class="tool-art"><img src="/tools/frames.svg" loading="lazy" width="300" height="148" alt="" /></span>
-            <span class="tool-category" data-i18n="home.toolsFrameCategory">视频转动画</span>
-            <strong>X-Frame-Work</strong>
-            <span class="tool-description" data-i18n="home.toolsFrameHint">把视频片段拆成序列帧，挑选需要的画面，导出 GIF 动图、精灵图或 MP4 视频。</span>
-            <span class="tool-link"><span data-i18n="home.toolsFrameOpen">在新标签页打开</span><span aria-hidden="true">↗</span></span>
-          </a>
+          <article class="tool-item tool-frames" aria-labelledby="toolFramesName">
+            <div class="tool-art">
+              <img src="/tools/frames.svg?v=workbench-1" loading="lazy" width="480" height="246" alt="" />
+              <span class="tool-art-note" data-i18n="home.toolsFramePreview">工作台示意</span>
+            </div>
+            <div class="tool-copy">
+              <span class="tool-category" data-i18n="home.toolsFrameCategory">游戏动画帧工作台</span>
+              <h2 id="toolFramesName">X-Frame-Work</h2>
+              <p id="toolFramesHint" class="tool-description" data-i18n="home.toolsFrameHint">从视频、GIF 或图片取帧，逐帧修边、批量换色，打包成游戏项目可用的动画素材。</p>
+              <ol class="tool-flow" aria-label="工作流程" data-i18n-aria="home.toolsFlow">
+                <li data-i18n="home.toolsFrameTake">取帧</li><li data-i18n="home.toolsFrameEdit">修边与换色</li><li data-i18n="home.toolsFrameExport">打包导出</li>
+              </ol>
+              <div class="tool-details">
+                <span data-i18n="home.toolsFrameFormats">导出格式</span>
+                <ul class="tool-tags"><li data-i18n="home.toolsFramePng">透明 PNG 序列</li><li data-i18n="home.toolsFrameSprite">精灵图</li></ul>
+              </div>
+            </div>
+            <div class="tool-footer">
+              <a class="tool-cta" href="https://xframe-work.sirhao.top/" target="_blank" rel="noopener noreferrer" aria-labelledby="toolFramesName toolFramesAction" aria-describedby="toolFramesNote">
+                <span id="toolFramesAction" data-i18n="home.toolsFrameOpen">打开工作台</span><span aria-hidden="true">↗</span>
+              </a>
+              <small id="toolFramesNote" data-i18n="home.toolsFrameNewTab">在新标签页打开</small>
+            </div>
+          </article>
+          <article class="tool-item tool-ai" aria-labelledby="toolAiName">
+            <div class="tool-art"><img src="/tools/compare.svg?v=workbench-1" loading="lazy" width="480" height="246" alt="" /></div>
+            <div class="tool-copy">
+              <span class="tool-category" data-i18n="home.toolsAiCategory">站内比价助手</span>
+              <h2 id="toolAiName" data-i18n="home.toolsAi">AI 帮找</h2>
+              <p class="tool-description" data-i18n="home.toolsAiHint">告诉我想找什么、预算多少。从本站收录里比较报价和库存，也可以接着补充套餐要求。</p>
+              <div class="tool-example">
+                <span data-i18n="home.toolsAiTry">试着问</span>
+                <span data-i18n="home.toolsAiExample">Claude 月付，预算 40 元以内</span>
+              </div>
+            </div>
+            <div class="tool-footer">
+              <button class="tool-cta" type="button" data-action="ai" aria-haspopup="dialog" aria-controls="aiAssistantPanel" aria-labelledby="toolAiName toolAiAction">
+                <span id="toolAiAction" data-i18n="home.toolsAiOpen">开始提问</span><span aria-hidden="true">→</span>
+              </button>
+              <small data-i18n="home.toolsAiStay">在本站继续</small>
+            </div>
+          </article>
         </div>
       </section>
 
@@ -811,7 +843,8 @@
     <script src="/kun-pet.js?v=pet-2" type="module"></script>
     <script src="/ai-markdown.js?v=md-1" defer></script>
     <script src="/ai-stream.js?v=ai-stream-1" defer></script>
-    <script src="/ai-assistant.js?v=ai-stream-2" defer></script>
-    <script src="/phone.js?v=tools-tab-2" defer></script>
+    <script src="/ai-assistant.js?v=tools-workbench-1" defer></script>
+    <script src="/pwa-install.js?v=install-1" defer></script>
+    <script src="/phone.js?v=install-1" defer></script>
   </body>
 </html>

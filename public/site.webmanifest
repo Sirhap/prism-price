@@ -1,23 +1,32 @@
 {
-  "name": "棱镜比价 PRISM · AI 与数字权益多店比价雷达",
+  "id": "/",
+  "name": "棱镜比价 PRISM",
   "short_name": "棱镜比价",
-  "description": "按品牌、商品类型、套餐、时长和价格实时比价，一站浏览公开店铺介绍与目录。",
+  "lang": "zh-CN",
+  "description": "比较公开店铺的 AI 订阅与数字商品报价，按品牌、套餐和价格筛选。",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#090b14",
+  "background_color": "#f4f6fb",
   "theme_color": "#4f46e5",
   "icons": [
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icons/prism-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/apple-touch-icon.svg",
-      "sizes": "180x180",
-      "type": "image/svg+xml",
+      "src": "/icons/prism-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/icons/prism-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

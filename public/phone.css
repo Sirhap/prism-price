@@ -347,15 +347,7 @@ html .ph .ph-tile[data-brand]:has(.brand-logo) {
 .ph-nav [data-action="library"] { flex: 1.18; }
 .ph:has(> .tools-view:not([hidden])) > :is(.ph-header, .ph-sort, .ph-feed) { display: none; }
 .ph .tools-view { padding: 16px 16px 28px; }
-.ph .tools-view h1 { margin-bottom: 14px; font-size: 23px; }
-.ph .tool-items { gap: 12px; }
-.ph .tool-item { padding: 9px 9px 16px; gap: 4px; }
-.ph .tool-art img { height: 104px; }
-.ph .tool-item > :not(.tool-art) { margin-inline: 8px; }
-.ph .tool-category { margin-top: 8px; }
-.ph .tool-item strong { font-size: 20px; }
-.ph .tool-description { line-height: 1.5; }
-.ph .tool-link { padding-top: 8px; }
+.ph .tools-heading { margin-block-start: 0; }
 .ph-sheet[data-kind="menu"] { background: var(--bg); }
 .ph-sheet[data-kind="menu"] h3 {
   margin: 20px 4px 9px;

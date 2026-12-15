@@ -85,6 +85,18 @@ flowchart LR
 
 ---
 
+## Install as a web app
+
+- **iPhone and iPad:** Open PRISM in Safari, tap Share, then **Add to Home Screen**. If the system offers **Open as Web App**, keep it on. [Apple's instructions](https://support.apple.com/guide/iphone/iphea86e5236/ios)
+- **Android:** Use the site's install button if the browser offers a native prompt. Otherwise open Chrome or Edge's menu and look for **Install app** or **Add to Home screen**. An in-app browser may require opening the same page in your system browser first.
+- **Desktop:** In Chrome or Edge, use the address bar's install icon or the browser menu. Safari on macOS Sonoma or later uses **File → Add to Dock**. [Apple's instructions](https://support.apple.com/104996)
+
+The installed app opens the public PRISM homepage in a standalone window where the browser supports it. Installation does not require a service worker on supported current browsers. PRISM does not register one or provide offline search, quotes or AI; browsing still needs a connection. The site-level prompt is mobile-only and never installs the app without an action from you. [Chrome install criteria](https://web.dev/articles/install-criteria) · [Edge install guidance](https://learn.microsoft.com/en-us/microsoft-edge/progressive-web-apps/how-to/)
+
+On mobile, reopen the guide from **More → Add to Home Screen** or **Tools**. **Remind me later** snoozes automatic reminders for seven days. **Don't remind me again** turns them off for that browser without removing the manual entry. These preferences are stored on the device.
+
+Local verification: `node scripts/check-pwa-install.cjs` (Playwright and Edge required) simulates mobile environments and the native prompt; it does not install the app. Before releasing, verify the actual system install and standalone launch on physical iOS and Android devices.
+
 ## Quick Start (Local Development)
 
 Requires **Node.js 22+**.

@@ -525,7 +525,7 @@
     }
   });
   document.addEventListener("click", (event) => {
-    const trigger = event.target?.closest?.('.tool-item[data-action="ai"], .ph-ai[data-action="ai"]');
+    const trigger = event.target?.closest?.('#toolsView [data-action="ai"], .ph-ai[data-action="ai"]');
     if (trigger) {
       openPanel(trigger);
       return;

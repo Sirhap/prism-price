@@ -195,6 +195,11 @@ function page(options: PageOptions): Response {
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(canonical)}">
 <meta name="twitter:card" content="summary">
+${status === 200 ? `
+<link rel="manifest" href="/site.webmanifest?v=install-1" />
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+<link rel="stylesheet" href="/pwa-install.css?v=install-1" />
+<script src="/pwa-install.js?v=install-1" defer></script>` : ""}
 ${ldScripts}
 <style>
 :root{color-scheme:light}

@@ -11,6 +11,7 @@
     sort: "M8 5v14m-4-4 4 4 4-4M16 19V5m-4 4 4-4 4 4",
     filter: "M3 5h18l-7 8v6l-4 2v-8Z",
     home: "M3 11l9-8 9 8v9h-6v-6H9v6H3Z",
+    install: "M12 3v11m-4-4 4 4 4-4M5 16v5h14v-5",
     shop: "M4 11v10h16V11M4 4h16l2 5a3.3 3.3 0 0 1-6.6 0 3.4 3.4 0 0 1-6.8 0A3.3 3.3 0 0 1 2 9ZM9 21v-6h6",
     compare: "M12 3v18M4 6h16M5 6l-4 9a5 4 0 0 0 8 0L5 6M19 6l-4 9a5 4 0 0 0 8 0L19 6M8 21h8",
     tools: "M3 4h7v7H3zM14 14h7v7h-7zM3 15h7v6H3zM17 2v8M13 6h8",
@@ -249,6 +250,9 @@
     content.innerHTML = `
       <div class="ph-shortcuts">${shortcuts.map(([glyph, selector, label]) =>
         `<button data-trigger="${selector}">${symbol(glyph)}${label}</button>`).join("")}</div>
+      ${window.PrismInstallGuide?.manualAvailable() ? `<button class="ph-row" type="button" data-action="install" aria-haspopup="dialog">
+        ${symbol("install")}<span><strong>${L("添加到主屏幕", "Add to Home Screen")}</strong><small>${L("像 App 一样快速访问", "Open it like an app")}</small></span>${icon("next", 17)}
+      </button>` : ""}
       <button class="ph-row" data-action="pet" role="switch" aria-checked="${pet}">
         ${symbol("pet")}<strong>${L("电子宠物", "Pet")}</strong><span class="ph-switch"></span>
       </button>
@@ -313,6 +317,9 @@
     } else if (action === "pet") {
       dialog.close();
       document.dispatchEvent(new Event("kun-toggle"));
+    } else if (action === "install") {
+      dialog.close();
+      window.PrismInstallGuide?.open(find(".ph-menu"));
     } else if (action === "menu") {
       menu();
     } else if (action === "more") {

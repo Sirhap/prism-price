@@ -1,5 +1,28 @@
 const $ = (s) => document.querySelector(s);
 const notice = $('#notice');
+const compactAdmin = matchMedia('(max-width: 860px)');
+const compactDialogs = matchMedia('(max-width: 860px), (pointer: coarse) and (max-width: 1366px)');
+// iOS can resize or pan only the visual viewport when its keyboard opens.
+// Prevent a fixed panel from losing its composer or actions under the keyboard.
+let viewportUpdate = 0;
+function fitOpenAdminPanel() {
+  if (viewportUpdate) return;
+  viewportUpdate = requestAnimationFrame(() => {
+    viewportUpdate = 0;
+    const viewport = window.visualViewport;
+    if (!viewport || !compactDialogs.matches ||
+        !document.querySelector('.sponsor-record-dialog[open], .admin-ai-panel:not([hidden])')) return;
+    const css = document.documentElement.style;
+    css.setProperty('--admin-vv-height', `${viewport.height}px`);
+    css.setProperty('--admin-vv-width', `${viewport.width}px`);
+    css.setProperty('--admin-vv-top', `${viewport.offsetTop}px`);
+    css.setProperty('--admin-vv-left', `${viewport.offsetLeft}px`);
+    css.setProperty('--admin-vv-bottom', `${Math.max(0, innerHeight - viewport.height - viewport.offsetTop)}px`);
+  });
+}
+window.visualViewport?.addEventListener('resize', fitOpenAdminPanel);
+window.visualViewport?.addEventListener('scroll', fitOpenAdminPanel);
+window.addEventListener('resize', fitOpenAdminPanel);
 let noticeTimer, settingsDirty = false;
 const panelMeta = {
   overview: ['工作台', '全站核心运行概览'],
@@ -47,7 +70,8 @@ function ensurePanelData(key) {
   else if (key === 'sync' && !panelLoaded.sync) loadSyncRuns().catch(err => message(err.message, true));
   else if (key === 'sponsors') loadSponsors().catch(err => message(err.message, true));
 }
-function selectPanel(key) {
+function selectPanel(key, trigger) {
+  const oldPanel = activePanel;
   if (!panelMeta[key]) key = 'overview';
   activePanel = key;
   document.querySelectorAll('.admin-panel').forEach(panel => panel.hidden = panel.id !== `panel-${key}`);
@@ -62,9 +86,17 @@ function selectPanel(key) {
   $('#panelTitle').textContent = panelMeta[key][0];
   $('#panelDescription').textContent = panelMeta[key][1];
   history.replaceState(null, '', `#${key}`);
-  if (!$('#dashboard').hidden) ensurePanelData(key);
+  if (!$('#dashboard').hidden) {
+    if (compactAdmin.matches && oldPanel !== key) window.scrollTo({ top: 0, behavior: 'instant' });
+    if (trigger?.matches('.panel-tab')) $('#panelTabs [aria-current="page"]')?.focus({ preventScroll: true });
+    else if (compactAdmin.matches && trigger && !trigger.matches('.admin-nav-item')) $('#panelTitle').focus({ preventScroll: true });
+    ensurePanelData(key);
+  }
 }
-document.addEventListener('click',e=>{const button=e.target.closest('[data-panel]');if(button)selectPanel(button.dataset.panel);});
+document.addEventListener('click', e => {
+  const button = e.target.closest('[data-panel]');
+  if (button) selectPanel(button.dataset.panel, button);
+});
 window.addEventListener('hashchange',()=>selectPanel(location.hash.slice(1)));
 async function api(path,data) {
   const options = { cache: 'no-store' };
@@ -188,6 +220,7 @@ function renderVisitLogs(logs) {
   const headRow = document.createElement('tr');
   for (const title of ['访问时间（北京时间）', 'IP 地址', '地区', '设备终端']) {
     const th = document.createElement('th');
+    th.scope = 'col';
     th.textContent = title;
     headRow.append(th);
   }
@@ -681,6 +714,69 @@ function formatMoneyText(value) {
  if (!text) return '—';
  return /^\d+(\.\d+)?$/.test(text) ? `¥${Number(text).toLocaleString()}` : text.replace(/^￥/, '¥');
 }
+// The compact listing reuses the real crawler filters and the same ranking select.
+const shopRanking = $('#panel-ranking .ranking-card');
+const shopFilters = shopRanking.querySelector('.rank-filters');
+const shopStats = $('#rankSummaryStats');
+const shopSearch = $('#searchInput');
+const desktopShopSearchHint = shopSearch.placeholder;
+const shopSortLabel = $('#rankSort').closest('label');
+const shopSortSlot = document.createComment('desktop ranking sort');
+shopSortLabel.before(shopSortSlot);
+shopFilters.id = 'rankFilterPanel';
+const compactShopButton = (label, controls, className) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = label;
+  button.setAttribute('aria-controls', controls);
+  button.setAttribute('aria-expanded', 'false');
+  return button;
+};
+const compactFilter = compactShopButton('筛选', shopFilters.id, 'rank-filter-trigger');
+const shopResultCount = compactShopButton('匹配店铺', shopStats.id, 'rank-mobile-count');
+const compactRankMeta = document.createElement('div');
+compactRankMeta.className = 'rank-mobile-meta';
+compactRankMeta.append(shopResultCount);
+shopRanking.querySelector('.rank-search').append(compactFilter);
+shopStats.before(compactRankMeta);
+const mobileSortLabels = ['人工排名优先', '前台当前排名', '最近同步优先', '最久未同步优先', '收藏数优先', '销量优先', '商品数从多到少', '商品数从少到多', '最新收录优先', '同步失败优先'];
+const desktopSortLabels = [...$('#rankSort').options].map(option => option.text);
+let compactFiltersOpen = false;
+let compactStatsOpen = false;
+function syncCompactShops() {
+  const compact = compactAdmin.matches;
+  compactFilter.hidden = !compact;
+  shopSearch.placeholder = compact ? '店名 / 网址 / 对接码' : desktopShopSearchHint;
+  compactRankMeta.hidden = !compact;
+  shopFilters.hidden = compact && !compactFiltersOpen;
+  shopStats.hidden = compact && !compactStatsOpen;
+  compactFilter.setAttribute('aria-expanded', String(compactFiltersOpen));
+  shopResultCount.setAttribute('aria-expanded', String(compactStatsOpen));
+  if (compact && shopSortLabel.parentNode !== compactRankMeta) compactRankMeta.append(shopSortLabel);
+  else if (!compact && shopSortLabel.parentNode !== shopFilters) shopSortSlot.after(shopSortLabel);
+  [...$('#rankSort').options].forEach((option, i) => { option.text = (compact ? mobileSortLabels : desktopSortLabels)[i] || option.text; });
+  for (const element of shopRanking.querySelectorAll('[data-compact-shop]')) element.hidden = !compact;
+}
+compactFilter.addEventListener('click', () => { compactFiltersOpen = !compactFiltersOpen; syncCompactShops(); });
+shopResultCount.addEventListener('click', () => { compactStatsOpen = !compactStatsOpen; syncCompactShops(); });
+compactAdmin.addEventListener('change', syncCompactShops);
+syncCompactShops();
+
+function compactShopOnly(node) {
+  node.dataset.compactShop = '';
+  node.hidden = !compactAdmin.matches;
+  return node;
+}
+const shortSyncDate = new Intl.DateTimeFormat('zh-CN', { timeZone:'Asia/Shanghai', month:'numeric', day:'numeric' });
+const shortSyncTime = new Intl.DateTimeFormat('zh-CN', { timeZone:'Asia/Shanghai', hour:'2-digit', minute:'2-digit', hour12:false });
+function formatShopCompactSync(date) {
+  if (!date || !Number.isFinite(date.getTime())) return '尚未同步';
+  const day = shortSyncDate.format(date);
+  return '最近同步 ' + (day === shortSyncDate.format(new Date()) ? '' : day + ' ') + shortSyncTime.format(date);
+}
+
+let shopEditorSequence = 0;
 function shopRow(shop) {
  const row=document.createElement('article'); row.className='rank-row';
  const main=document.createElement('div'); main.className='shop-manage-main';
@@ -692,6 +788,9 @@ function shopRow(shop) {
  const badges=document.createElement('div'); badges.className='shop-badge-list';
  const sysLabel=({ldxp:'联动小铺',catfk:'云猫寄售','16688':'16688','acg-faka':'二次元发卡',dujiaoka:'独角数卡',other:'其它平台',unknown:'自建站'})[shop.systemType];
  const offerStats=shop.offerStats || {};
+ const syncLabel=({ready:'同步正常',pending:'待同步',error:'同步异常',manual:'待适配',never:'尚未同步'})[shop.syncState]||'状态未知';
+ row.dataset.syncTone=({ready:'good',error:'danger',pending:'warn',manual:'warn'})[shop.syncState]||'neutral';
+ const compactStatus=compactShopOnly(document.createElement('span'));compactStatus.className='shop-compact-status';compactStatus.textContent=syncLabel;
  const chips=[
   {text:`前台 #${shop.rank||'—'}`},
   ...(shop.manualRank?[{text:`人工 #${shop.manualRank}`,tone:'accent'}]:[]),
@@ -700,7 +799,7 @@ function shopRow(shop) {
   ...(Number(shop.staleDays||0)>0?[{text:`连续无货 ${shop.staleDays} 天`,tone:'warn'}]:[]),
  ];
  for(const chip of chips){const item=document.createElement('span');item.textContent=chip.text;if(chip.tone)item.className=`stat-chip-${chip.tone}`;badges.append(item);}
- titleLine.append(name,badges);
+ titleLine.append(name,compactStatus,badges);
  const metaParts=[
   ...(sysLabel?[sysLabel]:[]),
   `${Number(shop.productCount||0).toLocaleString()} 件商品`,
@@ -712,17 +811,24 @@ function shopRow(shop) {
  ];
  const metaLine=document.createElement('div'); metaLine.className='shop-meta-line'; metaLine.textContent=metaParts.join(' · ');
  const date=shop.lastSyncedAt?new Date(shop.lastSyncedAt):null;const sync=document.createElement('small');sync.textContent=`最近同步 ${date&&!Number.isNaN(date.getTime())?date.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'尚未同步'} · ${({ready:'正常',pending:'待同步',error:'同步异常',manual:'待适配'})[shop.syncState]||'未知'}`;
- info.append(titleLine,metaLine,sync);identity.append(avatar,info);
+ sync.className='shop-desktop-sync';
+ const compactMeta=compactShopOnly(document.createElement('div'));compactMeta.className='shop-compact-meta';
+ compactMeta.textContent=[sysLabel==='自建站'?'第三方自建站':sysLabel, `${Number(shop.productCount||0).toLocaleString()} 件商品`, formatShopCompactSync(date)].filter(Boolean).join(' · ');
+ info.append(titleLine,metaLine,sync,compactMeta);identity.append(avatar,info);
  const actions=document.createElement('div');actions.className='shop-manage-actions';
  const open=document.createElement('a');try{const u=new URL(shop.shopUrl);if(['http:','https:'].includes(u.protocol)){open.href=u.href;open.target='_blank';open.rel='noopener noreferrer';open.textContent='访问店铺 ↗';actions.append(open);}}catch{}
  const edit=document.createElement('button');edit.type='button';edit.className='shop-edit-trigger';edit.textContent='管理';edit.setAttribute('aria-label',`管理${shop.shopName}`);actions.append(edit);
  const panel=document.createElement('div');panel.className='shop-editor';panel.hidden=true;
- const title=document.createElement('div');title.className='shop-editor-title';title.textContent='店铺运行档案与设置';
+ panel.id = `shop-editor-${++shopEditorSequence}`;
+ edit.setAttribute('aria-controls', panel.id);
+ const title=document.createElement('div');title.className='shop-editor-title';title.textContent='店铺运行档案与设置';title.tabIndex=-1;
  const detailGrid=document.createElement('div');detailGrid.className='shop-detail-grid';
  const offerText=Number(offerStats.offerCount||0)>0?`${Number(offerStats.offerCount).toLocaleString()} 条报价 · ${Number(offerStats.brandCount||0)} 品牌 · 低库存 ${Number(offerStats.lowStockCount||0)}`:'暂无在售报价';
  const priceText=offerStats.minPrice!=null?`¥${formatPriceNum(offerStats.minPrice)} ~ ¥${formatPriceNum(offerStats.maxPrice)}（均价 ¥${formatPriceNum(offerStats.avgPrice)}）`:'暂无报价区间';
  const visibilityText=`销量 ${shop.salesVisible===false?'隐藏':(shop.salesCount!=null?Number(shop.salesCount).toLocaleString():'未披露')} · 保证金 ${shop.depositVisible===false?'隐藏':(shop.depositMoney!=null&&String(shop.depositMoney).trim()?formatMoneyText(shop.depositMoney):'未披露')}`;
  const detailItems=[
+  ['前台 / 人工排名', `前台 #${shop.rank || '—'} · 人工 #${shop.manualRank || '—'}`, true],
+  ['最近同步', `${syncLabel} · ${date && Number.isFinite(date.getTime()) ? formatBjTime(shop.lastSyncedAt) : '尚未同步'}`, true],
   ['收录时间',formatBjTime(shop.createdAt)],
   ['下次计划同步',shop.nextSyncAt?formatBjTime(shop.nextSyncAt):'随定时批次调度'],
   ['销量与保证金',visibilityText],
@@ -730,7 +836,7 @@ function shopRow(shop) {
   ['价格区间与均价',priceText],
   ['健康状态与 ID',`失败 ${Number(shop.consecutiveFailures||0)} 次 · 无货 ${Number(shop.staleDays||0)} 天 · ID ${shop.id}`],
  ];
- for(const [k,v] of detailItems){const cell=document.createElement('div');cell.className='shop-detail-item';const label=document.createElement('small');label.textContent=k;const val=document.createElement('span');val.textContent=v;cell.append(label,val);detailGrid.append(cell);}
+ for(const [k,v,mobileOnly] of detailItems){const cell=document.createElement('div');cell.className='shop-detail-item';if(mobileOnly)compactShopOnly(cell);const label=document.createElement('small');label.textContent=k;const val=document.createElement('span');val.textContent=v;cell.append(label,val);detailGrid.append(cell);}
  let errorBanner=null;
  if(shop.lastError){errorBanner=document.createElement('div');errorBanner.className='shop-error-banner';errorBanner.textContent=`最近同步报错：${shop.lastError}`;}
  const form=document.createElement('form');form.className='shop-editor-form';
@@ -742,7 +848,16 @@ function shopRow(shop) {
  const buttons=document.createElement('div');buttons.className='shop-editor-footer';const cancel=document.createElement('button');cancel.type='button';cancel.className='btn btn-secondary';cancel.textContent='取消';const save=document.createElement('button');save.type='submit';save.className='btn btn-primary';save.textContent='保存修改';buttons.append(cancel,save);
  form.append(rankLabel,codeLabel,countLabel,help,buttons);
  if(errorBanner)panel.append(title,detailGrid,errorBanner,form);else panel.append(title,detailGrid,form);
- edit.addEventListener('click',()=>{panel.hidden=!panel.hidden;edit.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)rank.focus();});edit.setAttribute('aria-expanded','false');
+ edit.addEventListener('click', () => {
+   panel.hidden = !panel.hidden;
+   edit.setAttribute('aria-expanded', String(!panel.hidden));
+   if (panel.hidden) return;
+   if (compactAdmin.matches) {
+     title.focus({ preventScroll: true });
+     title.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+   } else rank.focus();
+ });
+ edit.setAttribute('aria-expanded','false');
  cancel.addEventListener('click',()=>{rank.value=shop.manualRank??'';code.value=shop.integrationCode||'';count.value=shop.favoriteCount??0;panel.hidden=true;edit.setAttribute('aria-expanded','false');edit.focus();});
  form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;save.textContent='保存中…';try{await api('/api/control/shop-details',{shopId:shop.id,integrationCode:code.value.trim(),favoriteCount:Number(count.value),manualRank:rank.value?Number(rank.value):null});message('店铺设置已保存');await loadShops();}catch(err){message(`保存未完成：${err.message}，请重试`,true);save.disabled=false;save.textContent='重试保存';}});
  const more=document.createElement('div');more.className='shop-manage-more';
@@ -755,8 +870,10 @@ async function loadShops() {
  const ticket=++listRequest,list=$('#shopResults');list.setAttribute('aria-busy','true');list.style.opacity='.5';
  const filter=$('#rankFilter')?.value||'all',sync=$('#rankSyncFilter')?.value||'all',stock=$('#rankStockFilter')?.value||'all',system=$('#rankSystemFilter')?.value||'all';
  const filtered=Boolean(query||filter!=='all'||sync!=='all'||stock!=='all'||system!=='all');
+ const filterCount=[filter,sync,stock,system].filter(value=>value!=='all').length;
+ compactFilter.textContent=filterCount ? `筛选 ${filterCount}` : '筛选';
  if($('#rankResetFilters'))$('#rankResetFilters').hidden=!filtered;
- try{const data=await api(`/api/control/rank-shops?${new URLSearchParams({q:query,page:String(page),sort:$('#rankSort').value,filter,sync,stock,system})}`);if(ticket!==listRequest)return;const s=data.summary||{};renderMiniStats($('#rankSummaryStats'),[['匹配店铺',`${Number(s.total??data.total??0).toLocaleString()} 家`],['有货 / 空店',`${Number(s.inStockCount||0).toLocaleString()} / ${Number(s.emptyCount||0).toLocaleString()}`],['累计商品 / 销量',`${Number(s.totalProducts||0).toLocaleString()} 件 · ${Number(s.totalSales||0).toLocaleString()} 销`],['对接码 / 人工置顶',`${Number(s.withCodeCount||0).toLocaleString()} / ${Number(s.manualRankedCount||0).toLocaleString()}`],['同步异常 / 收藏',`${Number(s.errorCount||0).toLocaleString()} 异常 · ${Number(s.totalFavorites||0).toLocaleString()} 藏`]]);pages=data.totalPages||1;list.replaceChildren();for(const shop of data.shops)list.append(shopRow(shop));if(!data.shops.length)list.textContent='没有找到符合条件的店铺，试试调整筛选项或关键词';$('#pageInfo').textContent=`第 ${page} / ${pages} 页 · ${data.total} 家店铺`;$('#previousPage').disabled=page<=1;$('#nextPage').disabled=page>=pages;if(!filtered)$('#metricShops').textContent=data.total.toLocaleString();}
+ try{const data=await api(`/api/control/rank-shops?${new URLSearchParams({q:query,page:String(page),sort:$('#rankSort').value,filter,sync,stock,system})}`);if(ticket!==listRequest)return;const s=data.summary||{};shopResultCount.textContent=`匹配店铺 ${Number(s.total??data.total??0).toLocaleString()} 家`;renderMiniStats($('#rankSummaryStats'),[['匹配店铺',`${Number(s.total??data.total??0).toLocaleString()} 家`],['有货 / 空店',`${Number(s.inStockCount||0).toLocaleString()} / ${Number(s.emptyCount||0).toLocaleString()}`],['累计商品 / 销量',`${Number(s.totalProducts||0).toLocaleString()} 件 · ${Number(s.totalSales||0).toLocaleString()} 销`],['对接码 / 人工置顶',`${Number(s.withCodeCount||0).toLocaleString()} / ${Number(s.manualRankedCount||0).toLocaleString()}`],['同步异常 / 收藏',`${Number(s.errorCount||0).toLocaleString()} 异常 · ${Number(s.totalFavorites||0).toLocaleString()} 藏`]]);pages=data.totalPages||1;list.replaceChildren();for(const shop of data.shops)list.append(shopRow(shop));if(!data.shops.length)list.textContent='没有找到符合条件的店铺，试试调整筛选项或关键词';$('#pageInfo').textContent=`第 ${page} / ${pages} 页 · ${data.total} 家店铺`;$('#previousPage').disabled=page<=1;$('#nextPage').disabled=page>=pages;if(!filtered)$('#metricShops').textContent=data.total.toLocaleString();}
  finally{if(ticket===listRequest){list.removeAttribute('aria-busy');list.style.opacity='1';}}
 }
 async function showDashboard() {$('#loginPanel').hidden=true;$('#dashboard').hidden=false;$('#logout').hidden=false;selectPanel(location.hash.slice(1));try{await Promise.all([loadSettings(),loadShops(),loadOverview()]);}catch(err){message(err.message,true);}}
@@ -785,6 +902,7 @@ const sponsorRecordImageLink = $('#sponsorRecordImageLink');
 const sponsorRecordImageError = $('#sponsorRecordImageError');
 const sponsorEditError = $('#sponsorEditError');
 let selectedSponsor;
+let sponsorOpener;
 let sponsorImageObjectUrl;
 const sponsorTime = value => value == null ? '—' : formatBjTime(new Date(value).toISOString());
 const sponsorImagePath = id => sponsorEndpoint + '/image/' + encodeURIComponent(id);
@@ -811,11 +929,16 @@ function showSponsorEditor() {
   $('#sponsorRecordHeading').textContent = '编辑赞助内容';
   $('#sponsorRecordDetails').hidden = true;
   sponsorEditForm.hidden = false;
-  sponsorEditForm.elements.title.focus();
+  if (compactDialogs.matches) {
+    $('#sponsorRecordHeading').focus({ preventScroll: true });
+    sponsorDialog.scrollTop = 0;
+    fitOpenAdminPanel();
+  } else sponsorEditForm.elements.title.focus();
 }
 
-function openSponsorRecord(code, enabled, edit) {
+function openSponsorRecord(code, enabled, edit, opener) {
   selectedSponsor = code;
+  sponsorOpener = opener;
   $('#sponsorRecordHeading').textContent = '赞助详情';
   const details = $('#sponsorRecordFields');
   const link = /^https?:\/\//i.test(code.linkUrl || '') ? sponsorPreviewLink(code.linkUrl, code.linkUrl) : '—';
@@ -854,6 +977,11 @@ function openSponsorRecord(code, enabled, edit) {
   $('#sponsorRecordEdit').hidden = code.redeemedAt == null;
   showSponsorImage(code.redeemedAt == null || !code.hasImage ? '' : sponsorImagePath(code.id));
   sponsorDialog.showModal();
+  if (compactDialogs.matches) {
+    $('#sponsorRecordHeading').focus({ preventScroll: true });
+    sponsorDialog.scrollTop = 0;
+    fitOpenAdminPanel();
+  }
   if (edit) showSponsorEditor();
 }
 
@@ -862,7 +990,11 @@ $('#sponsorRecordEdit').addEventListener('click', showSponsorEditor);
 for (const button of sponsorDialog.querySelectorAll('[data-sponsor-close]')) {
   button.addEventListener('click', () => sponsorDialog.close());
 }
-sponsorDialog.addEventListener('close', () => showSponsorImage(''));
+sponsorDialog.addEventListener('close', () => {
+  showSponsorImage('');
+  if (compactDialogs.matches && sponsorOpener?.isConnected) sponsorOpener.focus({ preventScroll: true });
+  sponsorOpener = null;
+});
 sponsorDialog.addEventListener('cancel', event => {
   if (sponsorEditForm.hasAttribute('aria-busy')) event.preventDefault();
 });
@@ -1015,7 +1147,7 @@ async function loadSponsors() {
       button.type = 'button';
       button.className = 'btn btn-secondary';
       button.textContent = label;
-      button.addEventListener('click', () => openSponsorRecord(code, data.enabled, label === '编辑'));
+      button.addEventListener('click', () => openSponsorRecord(code, data.enabled, label === '编辑', button));
       contentBtns.append(button);
     }
     contentText.append(contentBtns);
@@ -1248,6 +1380,9 @@ renderSync();
   const root = $('#adminAi');
   if (!root) return;
   const toggle = $('#adminAiToggle');
+  const mobileToggle = $('#mobileAdminAiToggle');
+  const toggles = [toggle, mobileToggle].filter(Boolean);
+  let opener = toggle;
   const panel = $('#adminAiPanel');
   const closeBtn = $('#adminAiClose');
   const form = $('#adminAiForm');
@@ -1258,11 +1393,82 @@ renderSync();
   let pending = null;
   let retryButton = null;
 
-  const openPanel = () => { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); input.focus(); scrollDown(); };
-  const closePanel = () => { panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
+  const heading = $('#adminAiTitle');
+  const title = heading.closest('.admin-ai-title');
+  const subtitle = title.querySelector('small');
+  const desktopSubtitle = subtitle.textContent;
+  const desktopAiHint = input.placeholder;
+  const headActions = closeBtn.parentNode;
+  const statusLabel = '棱镜后台助手';
+  function syncAiChrome() {
+    const compact = compactAdmin.matches;
+    subtitle.textContent = compact ? '管理后台 · 当前对话' : desktopSubtitle;
+    input.placeholder = compact ? '还有其他运营问题？继续问…' : desktopAiHint;
+    closeBtn.setAttribute('aria-label', compact ? '返回管理后台' : '关闭');
+    if (compact && closeBtn.parentNode === headActions) title.before(closeBtn);
+    else if (!compact && closeBtn.parentNode !== headActions) headActions.append(closeBtn);
+    for (const badge of messages.querySelectorAll('.admin-ai-identity')) badge.hidden = !compact;
+  }
+  compactAdmin.addEventListener('change', syncAiChrome);
+  syncAiChrome();
+  const setExpanded = (open) => { for (const button of toggles) button.setAttribute('aria-expanded', String(open)); };
+  const backgroundRegions = [$('#dashboard'), $('.login-shell')].filter(Boolean);
+  function syncAiModal() {
+    if (compactDialogs.matches && $('#dashboard').hidden && !panel.hidden) {
+      panel.hidden = true;
+      setExpanded(false);
+    }
+    const isModal = compactDialogs.matches && !panel.hidden;
+    if (isModal) panel.setAttribute('aria-modal', 'true');
+    else panel.removeAttribute('aria-modal');
+    for (const region of backgroundRegions) region.inert = isModal;
+    if (isModal) fitOpenAdminPanel();
+  }
+  function openPanel(trigger) {
+    opener = trigger || toggle;
+    panel.hidden = false;
+    setExpanded(true);
+    syncAiModal();
+    if (compactDialogs.matches) heading.focus({ preventScroll: true });
+    else input.focus();
+    scrollDown();
+  }
+  function closePanel(restore = false) {
+    panel.hidden = true;
+    setExpanded(false);
+    syncAiModal();
+    if (restore) {
+      const target = [opener, ...toggles].find(button => button?.getClientRects().length);
+      target?.focus({ preventScroll: true });
+    }
+  }
+  compactDialogs.addEventListener('change', syncAiModal);
+  panel.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || !compactDialogs.matches) return;
+    const stops = [...panel.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),[tabindex="0"]')]
+      .filter(element => !element.closest('[hidden],[inert]') && element.getClientRects().length);
+    if (!stops.length) return;
+    const current = stops.indexOf(document.activeElement);
+    if (current === -1 || (event.shiftKey ? current === 0 : current === stops.length - 1)) {
+      event.preventDefault();
+      (event.shiftKey ? stops.at(-1) : stops[0]).focus();
+    }
+  });
   const scrollDown = () => { messages.scrollTop = messages.scrollHeight; };
   const atBottom = () => messages.scrollHeight - messages.clientHeight - messages.scrollTop < 36;
-  const bubble = (role) => { const el = document.createElement('div'); el.className = `admin-ai-bubble admin-ai-${role}`; messages.appendChild(el); return el; };
+  const bubble = (role) => {
+    const el = document.createElement('div');
+    el.className = 'admin-ai-bubble admin-ai-' + role;
+    if (role === 'bot') {
+      const badge = document.createElement('span');
+      badge.className = 'admin-ai-identity';
+      badge.textContent = statusLabel;
+      badge.hidden = !compactAdmin.matches;
+      el.append(badge);
+    }
+    messages.appendChild(el);
+    return el;
+  };
   const drawAnswer = (el, text) => {
     if (window.PrismMarkdown) window.PrismMarkdown.render(el, text);
     else el.textContent = text;
@@ -1447,8 +1653,11 @@ renderSync();
     clear.disabled = true;
     input.focus({ preventScroll: true });
   });
-  toggle.addEventListener('click', () => { if (panel.hidden) openPanel(); else closePanel(); });
-  closeBtn.addEventListener('click', () => { closePanel(); toggle.focus(); });
+  for (const button of toggles) button.addEventListener('click', () => {
+    if (panel.hidden) openPanel(button);
+    else closePanel(true);
+  });
+  closeBtn.addEventListener('click', () => closePanel(true));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (pending || !input.value.trim()) return;
@@ -1458,6 +1667,51 @@ renderSync();
     input.focus({ preventScroll: true });
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !panel.hidden) { closePanel(); toggle.focus(); }
+    if (event.key === 'Escape' && !panel.hidden) {
+      event.preventDefault();
+      closePanel(true);
+    }
   });
+})();
+
+/* Mobile shell integrations keep the same endpoints and DOM actions. */
+(() => {
+  const navMedia = matchMedia('(max-width: 860px)');
+  const grid = document.querySelector('#panel-overview .metric-grid');
+  const heading = grid?.querySelector('.admin-mobile-kpi-heading');
+  const health = grid?.querySelector('.metric-lead-sync');
+  const shops = grid?.querySelector('.metric-lead-shops');
+  if (grid && heading && health && shops) {
+    const original = [...grid.children];
+    const leading = [health, shops, heading];
+    const mobile = [...leading, ...original.filter(node => !leading.includes(node))];
+    const place = () => {
+      const focused = document.activeElement;
+      const restoreFocus = grid.contains(focused);
+      grid.append(...(navMedia.matches ? mobile : original));
+      if (restoreFocus && focused?.isConnected) focused.focus({ preventScroll: true });
+    };
+    navMedia.addEventListener('change', place);
+    place();
+  }
+  const menu = document.querySelector('#adminMobileAccount');
+  if (!menu) return;
+  const summary = menu.querySelector('summary');
+  menu.querySelector('#adminMobileLogout')?.addEventListener('click', () => {
+    menu.open = false;
+    document.querySelector('#logout')?.click();
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !menu.open) return;
+    event.preventDefault();
+    menu.open = false;
+    summary?.focus({ preventScroll: true });
+  });
+  document.addEventListener('pointerdown', event => {
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  }, { capture: true, passive: true });
+  menu.addEventListener('focusout', event => {
+    if (menu.open && !menu.contains(event.relatedTarget)) menu.open = false;
+  });
+  navMedia.addEventListener('change', () => { menu.open = false; });
 })();

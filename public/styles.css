@@ -3034,57 +3034,106 @@ html[data-theme="dark"] .toast-item {
   color: var(--accent);
 }
 
-/* 工具：桌面和手机使用同一组可点击卡片 */
-.layout .tools-view > h1 { display: none; }
-.tool-items {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
-  gap: 16px;
-}
+/* 工具台：共用静态示意和明确的站内/外部按钮。 */
+.tools-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; margin: 16px 0 12px; }
+.tools-heading h1 { margin: 0; font-size: clamp(22px, 3vw, 27px); font-weight: 850; letter-spacing: -.03em; }
+.tools-heading p { margin: 0; color: var(--text-muted); font-size: 13px; }
+.tool-items { display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); gap: 16px; }
 .tool-item {
   --tool-color: var(--accent);
-  --art-bg: #ebe9ff;
-  --art-grid: #7869ee24;
+  --tool-button: #4f46c8;
+  --tool-tint: var(--accent-soft);
+  --tool-border: var(--accent-border);
+  --art-bg: #eae9ff;
+  --art-grid: #6b5bd821;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: 6px;
-  padding: 12px 12px 22px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   background: var(--surface);
   color: var(--text);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-sm);
-  font: inherit;
-  text-decoration: none;
-  text-align: start;
-  cursor: pointer;
 }
 .tool-frames {
   --tool-color: var(--success);
-  --art-bg: #ddf8f4;
-  --art-grid: #11989c22;
+  --tool-button: #08685d;
+  --tool-tint: var(--success-bg);
+  --tool-border: var(--success-border);
+  --art-bg: #dcefeb;
+  --art-grid: #0d6b6522;
 }
-html[data-theme="dark"] .tool-item { --art-bg: #25224b; --art-grid: #9b90f32e; }
-html[data-theme="dark"] .tool-frames { --art-bg: #0c3541; --art-grid: #69e4d422; }
-.tool-item:is(:hover, :focus-visible) { border-color: var(--tool-color); box-shadow: var(--shadow-md); }
-.tool-item:focus-visible, .mode-tab:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+html[data-theme="dark"] .tool-item { --art-bg: #26274a; --art-grid: #a2a0fc33; }
+html[data-theme="dark"] .tool-frames { --art-bg: #11342f; --art-grid: #8bd9b92c; }
+.tool-item:focus-within { border-color: var(--tool-color); }
 .tool-art {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 100%;
+  min-inline-size: 0;
   border-radius: 13px;
-  background: radial-gradient(var(--art-grid) 1px, transparent 1.4px) center / 14px 14px, var(--art-bg);
+  background: radial-gradient(var(--art-grid) 1px, transparent 1.5px) center / 15px 15px, var(--art-bg);
 }
-.tool-art img { display: block; max-width: 100%; height: 164px; object-fit: contain; }
-.tool-item > :not(.tool-art) { margin-inline: 12px; }
-.tool-category, .tool-link { color: var(--tool-color); font-size: 13px; font-weight: 700; }
-.tool-category { margin-top: 12px; }
-.tool-item strong { font-size: 23px; line-height: 1.25; }
-.tool-description { color: var(--text-secondary); line-height: 1.7; }
-.tool-link { display: inline-flex; align-items: center; gap: 7px; margin-top: auto; padding-top: 12px; }
-.tool-link [aria-hidden] { font-size: 18px; line-height: 1; }
+.tool-art img { display: block; width: 100%; height: clamp(174px, 21vw, 222px); padding: 8px 12px; object-fit: contain; }
+.tool-art-note {
+  position: absolute; inset: auto 8px 8px auto; padding: 3px 7px;
+  background: var(--surface); color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: 5px; font-size: 10px; line-height: 1.2;
+}
+.tool-copy { flex: 1; padding: 13px 12px 12px; }
+.tool-category { color: var(--tool-color); font-size: 12px; font-weight: 750; }
+.tool-copy h2 { margin: 3px 0 5px; font-size: clamp(22px, 3vw, 29px); line-height: 1.16; letter-spacing: -.025em; }
+.tool-description { margin: 0; color: var(--text-secondary); line-height: 1.63; overflow-wrap: anywhere; }
+.tool-flow {
+  counter-reset: tool-step; list-style: none; display: flex; align-items: flex-start;
+  flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; padding: 0;
+}
+.tool-flow li {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  padding: 4px 7px; border: 1px solid var(--tool-border); border-radius: 6px;
+  background: var(--tool-tint); color: var(--text-secondary); font-size: 12px; font-weight: 650;
+  counter-increment: tool-step;
+}
+.tool-flow li::before {
+  content: counter(tool-step, decimal-leading-zero); color: var(--tool-color);
+  font: 700 10px/1 var(--font-mono); letter-spacing: .03em;
+}
+.tool-details { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 7px; font-size: 12px; color: var(--text-muted); }
+.tool-tags { display: flex; gap: 5px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+.tool-tags li { padding: 1px 6px; border-radius: 5px; background: var(--surface-subtle); color: var(--text-secondary); font-weight: 600; }
+.tool-example {
+  display: flex; flex-wrap: wrap; gap: 2px 7px; margin-top: 12px; padding: 7px 9px;
+  border: 1px solid var(--tool-border); border-radius: 7px; background: var(--tool-tint);
+  color: var(--text-secondary); font-size: 12px;
+}
+.tool-example > :first-child { color: var(--tool-color); font-weight: 750; }
+.tool-footer {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 7px 11px;
+  margin: auto 12px 0; padding: 10px 0 2px; border-top: 1px solid var(--border);
+}
+.tool-footer small { color: var(--text-muted); font-size: 12px; }
+.tool-cta {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px;
+  padding: 6px 12px; border: 1px solid transparent; border-radius: 8px;
+  background: var(--tool-button); color: #fff; font: 700 13px/1.4 var(--font-sans); text-decoration: none; cursor: pointer;
+}
+.tool-cta:hover { filter: brightness(1.14); }
+.tool-cta:focus-visible, .mode-tab:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.tool-cta [aria-hidden] { font-size: 16px; }
+@media (max-width: 760px) {
+  .tools-heading { display: block; margin: 0 0 10px; }
+  .tools-heading p { font-size: 12px; }
+  .tool-items { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .tool-item { padding: 8px; border-radius: 16px; }
+  .tool-art img { height: clamp(121px, 42vw, 170px); padding: 5px 7px; }
+  .tool-copy { padding: 9px 6px 10px; }
+  .tool-copy h2 { font-size: 21px; }
+  .tool-description { font-size: 13px; }
+  .tool-flow { margin: 8px 0 6px; gap: 4px; }
+  .tool-flow li { padding: 3px 5px; font-size: 11px; }
+  .tool-footer { margin-inline: 6px; padding-block: 8px 0; }
+}
 
 /* 工作台弹窗 */
 .workbench-header {

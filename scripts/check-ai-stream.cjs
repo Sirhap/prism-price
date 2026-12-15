@@ -55,7 +55,10 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
-  if (url.pathname.startsWith("/api/control/")) return json(res, { error:"mock session" }, 401);
+  if (url.pathname === "/api/control/session") return json(res, { authenticated:true });
+  if (url.pathname === "/api/control/rank-shops") return json(res, { shops:[], total:0 });
+  if (url.pathname === "/api/control/settings") return json(res, { openStoreUrl:"" });
+  if (url.pathname.startsWith("/api/control/")) return json(res, {});
   if (url.pathname.startsWith("/api/")) return json(res, { enabled:false, items:[], total:0, page:1 });
   const relative = ({ "/":"index.html", "/admin/":"admin/index.html" })[url.pathname] ?? url.pathname.slice(1);
   const file = join(publicDir, relative);
@@ -79,7 +82,7 @@ async function check(browser, origin, admin, width) {
     page.setDefaultTimeout(6000);
     await page.goto(`${origin}${admin ? "/admin/" : "/?mode=tools"}`);
     if (width < 760) await page.evaluate(() => document.documentElement.dataset.theme = "dark");
-    await page.locator(admin ? "#adminAiToggle" : "#toolsView [data-action=ai]").click();
+    await page.locator(admin ? (width <= 860 ? "#mobileAdminAiToggle" : "#adminAiToggle") : "#toolsView [data-action=ai]").click();
     const panel = page.locator(admin ? "#adminAiPanel" : "#aiAssistantPanel");
     const log = panel.getByRole("log");
     const input = panel.locator("input");

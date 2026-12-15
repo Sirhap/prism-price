@@ -105,7 +105,7 @@ for endpoint in http://127.0.0.1:8787 https://parity.sirhao.top; do
       cmp asset.check "$release/public$asset"
     fi
   done
-  for asset in styles.css app.js phone.css phone.js i18n.js select-picker.js sponsors.js sponsor-crop.js desktop.css ai-markdown.js ai-stream.js ai-assistant.js tools/compare.svg tools/frames.svg; do
+  for asset in styles.css app.js phone.css phone.js i18n.js select-picker.js sponsors.js sponsor-crop.js desktop.css ai-markdown.js ai-stream.js ai-assistant.js pwa-install.css pwa-install.js tools/compare.svg tools/frames.svg; do
     # Probe the URL used by the real page, including its cache-busting version.
     asset_url="$(grep -m1 -Eo "/${asset%.*}\\.${asset##*.}(\?v=[a-zA-Z0-9._-]+)?" "$release/public/index.html")"
     grep -Fq "$asset_url" home.html
@@ -115,6 +115,19 @@ for endpoint in http://127.0.0.1:8787 https://parity.sirhao.top; do
       cmp asset.check "$release/public/$asset"
     fi
   done
+  manifest_url="$(grep -m1 -Eo '/site\.webmanifest(\?v=[a-zA-Z0-9._-]+)?' "$release/public/index.html")"
+  grep -Fq "$manifest_url" home.html
+  grep -Fq '/apple-touch-icon.png' home.html
+  if [[ "$endpoint" == http://127.0.0.1:8787 ]]; then
+    "${fetch[@]}" --fail "$endpoint$manifest_url" -D manifest.headers -o manifest.check
+    grep -Eiq '^content-type:[[:space:]]*application/manifest\+json([;[:space:]]|$)' manifest.headers
+    cmp manifest.check "$release/public/site.webmanifest"
+    for icon in apple-touch-icon.png icons/prism-192.png icons/prism-512.png icons/prism-maskable-512.png; do
+      "${fetch[@]}" --fail "$endpoint/$icon" -D icon.headers -o asset.check
+      grep -Eiq '^content-type:[[:space:]]*image/png([;[:space:]]|$)' icon.headers
+      cmp asset.check "$release/public/$icon"
+    done
+  fi
   "${fetch[@]}" --fail "$endpoint/api/products?pageSize=1&release=$name" |
     python3 -c 'import json,sys; assert json.load(sys.stdin)["total"] > 0'
   "${fetch[@]}" --fail "$endpoint/api/sponsors" -D sponsors.headers |

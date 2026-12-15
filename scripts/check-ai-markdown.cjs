@@ -45,7 +45,9 @@ async function check(browser, admin, width, height, dark) {
         if (question === "模拟失败") return route.fulfill({ status: 400, json:{ error:"**普通错误**" } });
         return route.fulfill({ json:{ message:fakeAnswer, items:[quote], sources, total:1 } });
       }
-      if (url.pathname === "/api/control/session") return route.fulfill({ status:401, json:{ error:"Test session" } });
+      if (url.pathname === "/api/control/session") return route.fulfill({ json:{ authenticated:true } });
+      if (url.pathname === "/api/control/rank-shops") return route.fulfill({ json:{ shops:[], total:0 } });
+      if (url.pathname === "/api/control/settings") return route.fulfill({ json:{ openStoreUrl:"" } });
       if (url.pathname.startsWith("/api/")) return route.fulfill({ json:{ enabled:false, items:[], total:0, page:1 } });
       const relative = ({ "/":"index.html", "/admin/":"admin/index.html" })[url.pathname] ?? url.pathname.slice(1);
       const file = join(publicDir, relative);
@@ -59,7 +61,7 @@ async function check(browser, admin, width, height, dark) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(origin + (admin ? "/admin/" : "/?mode=tools"));
     if (dark) await page.evaluate(() => document.documentElement.dataset.theme = "dark");
-    await page.locator(admin ? "#adminAiToggle" : "#toolsView [data-action=ai]").click();
+    await page.locator(admin ? (width <= 860 ? "#mobileAdminAiToggle" : "#adminAiToggle") : "#toolsView [data-action=ai]").click();
     const panel = page.locator(admin ? "#adminAiPanel" : "#aiAssistantPanel");
     const input = page.locator(admin ? "#adminAiInput" : "#aiInput");
     await input.fill("**用户原文**");

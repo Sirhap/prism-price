@@ -81,6 +81,18 @@ flowchart LR
 
 ---
 
+## 安装到手机桌面或电脑
+
+- **iPhone / iPad：** 用 Safari 打开棱镜比价，点「分享」→「添加到主屏幕」；如出现「作为网页 App 打开」，保持开启。[Apple 操作说明](https://support.apple.com/zh-cn/guide/iphone/iphea86e5236/ios)
+- **Android：** 若页面出现浏览器原生安装按钮，可直接点；否则在 Chrome 或 Edge 菜单里找「安装应用」或「添加到主屏幕」。如果在应用内置浏览器中看不到入口，先用系统浏览器打开同一页。
+- **电脑：** Chrome / Edge 用地址栏安装图标或浏览器菜单；macOS Sonoma 或更新版本的 Safari 用「文件 → 添加到程序坞」。[Apple 操作说明](https://support.apple.com/zh-cn/104996)
+
+支持的浏览器安装后会在独立窗口打开公开比价首页。本站不注册 Service Worker，不提供离线搜索、报价或 AI；使用仍需联网。站内安装提示只在移动端出现，不会未经操作就自动安装。[Chrome 安装条件](https://web.dev/articles/install-criteria) · [Edge 安装说明](https://learn.microsoft.com/en-us/microsoft-edge/progressive-web-apps/how-to/)
+
+手机上可从「更多 → 添加到主屏幕」或「工具」重新打开指引。「稍后提醒」会暂停自动提醒七天；「不再提醒」只关闭当前浏览器的自动提醒，不移除手动入口。偏好保存在当前设备。
+
+本地验收：`node scripts/check-pwa-install.cjs`（需 Playwright 和 Edge）模拟手机环境与浏览器原生提示，不会实际安装。发布前可用 iOS 和 Android 真机确认系统安装和独立窗口启动。
+
 ## 本地运行与测试
 
 需要 **Node.js 22** 或更高版本：

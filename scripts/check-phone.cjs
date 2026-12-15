@@ -85,7 +85,7 @@ async function verify(page, url) {
   await tap("[data-compare-product]");
   await action("tools");
   await page.locator("#toolsView").waitFor();
-  assert.equal(await page.locator("#toolsView :is(a, button)").count(), 2);
+  assert.equal(await page.locator("#toolsView .tool-items .tool-item").count(), 2);
   await shot("tools");
   await tap('#toolsView [data-action="ai"]');
   await page.locator("#aiAssistantPanel").waitFor();
