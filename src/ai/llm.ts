@@ -125,9 +125,11 @@ function sendChatFetch(config: LlmConfig, body: ChatRequestBody, signal: AbortSi
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      Accept: "application/json",
       Authorization: `Bearer ${config.apiKey}`,
     },
-    body: JSON.stringify(body),
+    // Some compatible providers default to SSE, but both chat paths parse one JSON completion.
+    body: JSON.stringify({ ...body, stream: false }),
     // Do not forward a configured provider key to a redirected destination.
     redirect: "error",
     signal,
