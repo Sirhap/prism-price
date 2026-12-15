@@ -120,8 +120,16 @@ function looksLikeUnsupportedTools(status: number, detail: string): boolean {
     && !/max_completion_tokens/i.test(detail);
 }
 
-function sendChatFetch(config: LlmConfig, body: ChatRequestBody, signal: AbortSignal): Promise<Response> {
-  return fetch(chatCompletionsUrl(config.baseUrl), {
+class ProviderRedirectError extends Error {
+  constructor(readonly status: number) {
+    super("Model provider redirect refused");
+  }
+}
+
+async function sendChatFetch(config: LlmConfig,
+                             body: ChatRequestBody,
+                             signal: AbortSignal): Promise<Response> {
+  const response = await fetch(chatCompletionsUrl(config.baseUrl), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -130,10 +138,15 @@ function sendChatFetch(config: LlmConfig, body: ChatRequestBody, signal: AbortSi
     },
     // Some compatible providers default to SSE, but both chat paths parse one JSON completion.
     body: JSON.stringify({ ...body, stream: false }),
-    // Do not forward a configured provider key to a redirected destination.
-    redirect: "error",
+    // Older workerd versions reject "error" before sending the request. Never follow a redirect with the key.
+    redirect: "manual",
     signal,
   });
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => {});
+    throw new ProviderRedirectError(response.status);
+  }
+  return response;
 }
 
 const MAX_PROVIDER_BYTES = 256 * 1024;
@@ -196,6 +209,14 @@ async function postChat(
     }
     return { ok: true, payload: JSON.parse(await providerText(response)) as ChatResponseBody };
   } catch (error) {
+    if (error instanceof ProviderRedirectError) {
+      console.warn(JSON.stringify({
+        event: "ai_llm_http_error",
+        status: error.status,
+        model: config.model,
+      }));
+      return { ok: false, reason: "http_error" };
+    }
     console.warn(JSON.stringify({
       event: "ai_llm_request_error",
       model: config.model,

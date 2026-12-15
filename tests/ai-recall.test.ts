@@ -238,7 +238,7 @@ describe("候选提示词隔离与严格约束", () => {
           candidates: Array<{ id: number; rawTitle: string; priceCny: number; observedStock: string }>;
           duration: string;
         };
-        expect(init?.redirect).toBe("error");
+        expect(init?.redirect).toBe("manual");
         expect(duration).toBe("month");
         expect(candidates.every(c => c.priceCny <= 24 && c.observedStock !== "out")).toBe(true);
         expect(candidates.some(c => c.rawTitle.includes("周卡") && !c.rawTitle.includes("月卡"))).toBe(false);
