@@ -49,6 +49,23 @@ describe("管理后台 AI 助手", () => {
     expect(response.status).toBe(401);
   });
 
+  it("即使要求 SSE，后台也先拒绝未登录或非同源请求，不进入模型", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not reach provider"));
+    const ask = (requestOrigin: string, session?: string) => SELF.fetch(`${origin}/api/control/ai`, {
+      method: "POST",
+      headers: { accept: "text/event-stream", "content-type": "application/json", origin: requestOrigin,
+        ...(session ? { cookie: session } : {}) },
+      body: JSON.stringify({ question: "怎么开店" }),
+    });
+    const unsigned = await ask(origin);
+    expect(unsigned.status).toBe(401);
+    expect(unsigned.headers.get("Content-Type")).toContain("application/json");
+    const wrongOrigin = await ask("https://test.example", cookie);
+    expect(wrongOrigin.status).toBe(403);
+    expect(wrongOrigin.headers.get("Content-Type")).toContain("application/json");
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it("未配置模型时返回 503 并提示去系统设置配置", async () => {
     const response = await adminAi("Claude 最便宜");
     expect(response.status).toBe(503);

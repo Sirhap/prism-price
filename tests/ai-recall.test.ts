@@ -13,7 +13,7 @@ const request = (q: string, withModel = false) => handleAiRequest(new Request("h
 
 const now = new Date().toISOString();
 const targets = [
-  ["code-us", "梧桐俱乐部", "克劳德 Claude Code Max 独立账号", "Claude", "ready", "", "month", "us", 28, 3],
+  ["code-us", "梧桐俱乐部", "克劳德 Claude Code Max 月卡 独立账号", "Claude", "ready", "", "month", "us", 28, 3],
   ["code-hk", "浮云卡网", "Claude Code Max 独享", "Claude", "ready", "", "month", "hk", 12, 2],
   ["code-out", "梧桐俱乐部", "Claude Code Max 独享", "Claude", "ready", "", "month", "us", 15, 0],
   ["code-unknown", "梧桐俱乐部", "Claude Code Max 独享", "Claude", "ready", "", "month", "us", 1, null],
@@ -183,12 +183,23 @@ describe("真实报价词与规格回归", () => {
     }
   });
 
-  it("明确约束不调用模型或悄悄放宽，结果包含可核对的规格和价格", async () => {
-    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not call model"));
+  it("明确约束先查库再用模型核对，绝不放宽预算、地区、周期或库存", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      const { candidates, duration } = JSON.parse(body.messages[1].content);
+      expect(duration).toBe("month");
+      expect(candidates.map((candidate: { priceCny: number }) => candidate.priceCny)).toEqual([28]);
+      const selected = candidates[0];
+      return Response.json({ choices: [{ message: { tool_calls: [{ type: "function", function: {
+        name: "select_catalog_candidates",
+        arguments: JSON.stringify({ matches: [{ id: selected.id, selectionEvidence: selected.rawTitle, periodEvidence: "月卡" }] }),
+      } }] } }] });
+    });
     const p = await request("Claude Code Max美区月卡独享有货，预算三十元", true);
-    expect(p.items).toEqual([expect.objectContaining({ minPrice: 28, type: "ready", duration: "month" })]);
+    expect(p.items).toEqual([expect.objectContaining({ minPrice: 28, type: "ready", periodEvidence: "月卡" })]);
     expect(p.message).toContain("≤30元");
-    expect(fetch).not.toHaveBeenCalled();
+    expect(p.meta.source).toBe("model");
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("模型空查询不再掩盖站内产品", async () => {
@@ -205,16 +216,54 @@ describe("真实报价词与规格回归", () => {
     expect(p.items?.some(item => item.group !== "Claude")).toBe(false);
   });
 
-  it("找店铺的公开对接码不会错误返回商品卡，也不调用模型", async () => {
-    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not call model"));
-    const result = await request("哪家店有 Claude 对接码", true);
-    expect(result).toMatchObject({ type: "answer", total: 1, meta: { source: "rule" } });
-    expect(result.apiUrl).toContain("/api/shops?");
-    expect(result.apiUrl).toContain("brands=Claude");
-    expect(result.apiUrl).toContain("hasIntegrationCode=1");
-    expect(result.message).toContain("梧桐俱乐部");
-    expect(result.items).toBeUndefined();
-    expect(fetch).not.toHaveBeenCalled();
+  it("重复查店铺对接码：新一次模型看到变更后的公开目录，不返回商品卡", async () => {
+    const seen: unknown[] = [];
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      const { total, candidates } = JSON.parse(body.messages[1].content);
+      expect(body.tools[0].function.name).toBe("select_directory_shops");
+      expect(JSON.stringify(candidates)).not.toContain("Public_Code");
+      seen.push([total, candidates]);
+      return Response.json({ choices: [{ message: { tool_calls: [{ type: "function", function: {
+        name: "select_directory_shops",
+        arguments: JSON.stringify({ ids: candidates.map((candidate: { id: number }) => candidate.id) }),
+      } }] } }] });
+    });
+    try {
+      const result = await request("哪家店有 Claude 对接码", true);
+      expect(result).toMatchObject({ type: "answer", total: 1, meta: { source: "model", cached: false } });
+      expect(result.apiUrl).toContain("brands=Claude");
+      expect(result.apiUrl).toContain("hasIntegrationCode=1");
+      expect(result.message).toContain("梧桐俱乐部");
+      expect(result.items).toBeUndefined();
+      await env.DB.prepare("UPDATE shops SET submitted_integration_code='' WHERE id='梧桐俱乐部'").run();
+      const updated = await request("哪家店有 Claude 对接码", true);
+      expect(updated).toMatchObject({ type: "answer", total: 0, meta: { source: "model", cached: false } });
+      expect(updated.message).not.toContain("梧桐俱乐部");
+      expect(seen).toEqual([[1, [{ id: 1, name: "梧桐俱乐部" }]], [0, []]]);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      await env.DB.prepare("UPDATE shops SET submitted_integration_code='Public_Code' WHERE id='梧桐俱乐部'").run();
+    }
+  });
+
+  it("普通收录店铺查询实时进入模型，捏造店铺编号时只能用真实目录兜底", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      const { publicCodesOnly, candidates } = JSON.parse(body.messages[1].content);
+      expect(publicCodesOnly).toBe(false);
+      expect(candidates.map((row: { name: string }) => row.name).sort()).toEqual(["梧桐俱乐部", "浮云卡网"].sort());
+      return Response.json({ choices: [{ message: {
+        content: "捏造店名",
+        tool_calls: [{ type: "function", function: { name: "select_directory_shops", arguments: '{"ids":[999]}' } }],
+      } }] });
+    });
+    const result = await request("有哪些收录店铺", true);
+    expect(result).toMatchObject({ total: 2, meta: { source: "rule", cached: false } });
+    expect(result.apiUrl).not.toContain("hasIntegrationCode");
+    expect(result.message).toContain("未能筛选");
+    expect(result.message).not.toContain("捏造店名");
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("预算语义与冲突不报成无货，非人民币价格不冒充人民币", async () => {

@@ -80,6 +80,8 @@ test('英文模式下点击快捷建议应发送英文问题，且卡片按 tota
     suggestions: suggestionsEl,
     t: (_zh, en) => en,
     sendQuestion: (q) => clicked.push(q),
+    inFlight: null,
+    input: { focus() {} },
     buildProductCard: (item) => ({ item }),
     addActionLink: (_b, url, total) => appended.push({ url, total }),
     scrollToBottom: () => {},
@@ -217,40 +219,29 @@ test('Agent 达到 3 轮工具上限后会无工具汇总并保留去重来源',
   }
 });
 
-test('POST /api/ai 隔离规则/模型缓存，模型异常降级不缓存，且命中缓存不扣限流', async () => {
+test('POST /api/ai 每次处理指南，失败不复用旧回答，问候不消耗模型或限额', async () => {
   const { handleAiRequest } = await importTsModule('../src/routes/ai.ts');
   const originalFetch = globalThis.fetch;
   const origWarn = console.warn;
   console.warn = () => {};
 
-  const cache = new Map();
-  const rate = new Map();
-  let llmRow = { ai_api_base: null, ai_api_key: null, ai_model: null };
-
+  let cacheTouches = 0;
+  let hits = 0;
+  let calls = 0;
+  let fail = true;
   const fakeDb = {
     prepare(sql) {
-      let args = [];
+      if (sql.includes('ai_cache')) cacheTouches++;
       const stmt = {
-        bind(...values) { args = values; return stmt; },
+        bind() { return stmt; },
         async first() {
-          if (sql.includes('FROM admin_settings')) return { ...llmRow };
-          if (sql.includes('FROM ai_cache')) {
-            const entry = cache.get(args[0]);
-            return entry && entry.expires_at > args[1] ? { response_json: entry.response_json } : null;
+          if (sql.includes('FROM admin_settings')) {
+            return { ai_api_base: 'https://llm.example/v1', ai_api_key: 'fixture-only', ai_model: 'chat-m' };
           }
-          if (sql.includes('INTO ai_rate_limit')) {
-            const hits = (rate.get(args[0]) || 0) + 1;
-            rate.set(args[0], hits);
-            return { hits };
-          }
+          if (sql.includes('INTO ai_rate_limit')) return { hits: ++hits };
           return null;
         },
-        async run() {
-          if (sql.includes('INTO ai_cache')) {
-            cache.set(args[0], { intent: args[1], response_json: args[2], created_at: args[3], expires_at: args[4] });
-          }
-          return { success: true };
-        },
+        async run() { return { success: true }; },
       };
       return stmt;
     },
@@ -263,33 +254,32 @@ test('POST /api/ai 隔离规则/模型缓存，模型异常降级不缓存，且
   }), { DB: fakeDb });
 
   try {
-    // 1. 规则模式命中并写入缓存；重复请求不额外消耗限流计数
-    const r1 = await (await ask('今天天气怎么样')).json();
-    assert.equal(r1.meta.source, 'rule');
-    assert.equal(r1.meta.cached, false);
-    const hitsAfterFirst = rate.get([...rate.keys()][0]);
-    const r2 = await (await ask('今天天气怎么样')).json();
-    assert.equal(r2.meta.cached, true);
-    assert.equal(rate.get([...rate.keys()][0]), hitsAfterFirst);
-
-    // 2. 启用模型但接口故障时降级为规则，且不写入缓存
-    llmRow = { ai_api_base: 'https://llm.example/v1', ai_api_key: 'sk-test', ai_model: 'chat-m' };
-    let fail = true;
     globalThis.fetch = async () => {
+      calls++;
       if (fail) return new Response('upstream error', { status: 502 });
-      return Response.json({ choices: [{ message: { content: '我主要是棱镜比价检索助手，你可以问我商品比价或开店指南。' } }] });
+      return Response.json({ choices: [{ message: { content: `当次模型说明 ${calls}` } }] });
     };
 
-    const r3 = await (await ask('今天天气怎么样')).json();
-    assert.equal(r3.meta.source, 'rule');
-    assert.equal(r3.meta.cached, false);
+    const greeting = await (await ask('你好')).json();
+    assert.match(greeting.message, /你好/);
+    assert.equal(hits, 0);
+    assert.equal(calls, 0);
 
-    // 3. 上游恢复后，之前故障降级的问题可立即成功走模型，不会被旧降级或旧规则缓存锁死
+    const r1 = await (await ask('怎么开店')).json();
+    assert.equal(r1.meta.source, 'rule');
+    assert.match(r1.message, /暂时无法回答/);
+    assert.equal(calls, 1);
+
     fail = false;
-    const r4 = await (await ask('今天天气怎么样')).json();
-    assert.equal(r4.meta.source, 'model');
-    assert.equal(r4.meta.cached, false);
-    assert.match(r4.message, /棱镜比价/);
+    const r2 = await (await ask('怎么开店')).json();
+    const r3 = await (await ask('怎么开店')).json();
+    assert.equal(r2.meta.source, 'model');
+    assert.equal(r3.meta.source, 'model');
+    assert.equal(r3.meta.cached, false);
+    assert.notEqual(r2.message, r3.message);
+    assert.equal(hits, 3);
+    assert.equal(calls, 3);
+    assert.equal(cacheTouches, 0);
   } finally {
     globalThis.fetch = originalFetch;
     console.warn = origWarn;

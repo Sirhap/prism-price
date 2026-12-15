@@ -140,27 +140,38 @@ it("模型没有查数据就回答比价时，使用查询结果替代未核实�
   expect(result.items[0].minPrice).toBe(18.5);
 });
 
-it("带模型的请求直接返回 D1 报价卡片，改价后立即重新查库", async () => {
+it("重复商品问题重新调用模型核验，严格取当前店铺和价格", async () => {
   const runtime = { ...env, DB: env.DB, AI_API_BASE: config.baseUrl, AI_API_KEY: config.apiKey, AI_MODEL: config.model };
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
-    const last = JSON.parse(String(init?.body)).messages.at(-1);
-    const message = last.role === "tool" ? { content: String(JSON.parse(last.content).items[0].minPrice) } : {
+  const observed: number[] = [];
+  const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    const question = JSON.parse(body.messages.at(-1).content);
+    expect(body.tools[0].function.name).toBe("select_catalog_candidates");
+    expect(question.candidates).toHaveLength(1);
+    const candidate = question.candidates[0];
+    observed.push(candidate.priceCny);
+    return Response.json({ choices: [{ message: {
       tool_calls: [{ type: "function", function: {
-        name: "search_products", arguments: JSON.stringify({ shop_id: "乙店", group: "Claude", stock: "available" }),
+        name: "select_catalog_candidates",
+        arguments: JSON.stringify({ matches: [{ id: candidate.id, selectionEvidence: candidate.rawTitle }] }),
       } }],
-    };
-    return Response.json({ choices: [{ message }] });
+    } }] });
   });
   const search = async () => {
     const response = await handleAiRequest(new Request("http://localhost/api/ai", {
-      method: "POST", body: JSON.stringify({ question: "乙店 Claude 最低价" }),
+      method: "POST", body: JSON.stringify({ question: "乙店 Claude 有货最低价" }),
     }), runtime);
     return response.json<{ message: string; items: { minPrice: number }[]; meta: { source: string; cached: boolean } }>();
   };
-  expect((await search()).items[0].minPrice).toBe(18.5);
-  await env.DB.prepare("UPDATE offers SET price=32.5 WHERE id='wanted'").run();
-  const latest = await search();
-  expect(latest.meta).toEqual({ source: "model", cached: false });
-  expect(latest.message).toBe("32.5");
-  expect(latest.items[0].minPrice).toBe(32.5);
+  try {
+    expect((await search()).items[0].minPrice).toBe(18.5);
+    await env.DB.prepare("UPDATE offers SET price=32.5 WHERE id='wanted'").run();
+    const latest = await search();
+    expect(latest.meta).toEqual({ source: "model", cached: false });
+    expect(latest.items[0].minPrice).toBe(32.5);
+    expect(observed).toEqual([18.5, 32.5]);
+    expect(mock).toHaveBeenCalledTimes(2);
+  } finally {
+    await env.DB.prepare("UPDATE offers SET price=18.5 WHERE id='wanted'").run();
+  }
 });

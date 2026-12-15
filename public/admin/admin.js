@@ -1253,20 +1253,35 @@ renderSync();
   const form = $('#adminAiForm');
   const input = $('#adminAiInput');
   const messages = $('#adminAiMessages');
-  let busy = false;
+  const clear = $('#adminAiNewChat');
+  const sendButton = form.querySelector('[type="submit"]');
+  let pending = null;
+  let retryButton = null;
 
-  const openPanel = () => { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); input.focus(); };
+  const openPanel = () => { panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); input.focus(); scrollDown(); };
   const closePanel = () => { panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
   const scrollDown = () => { messages.scrollTop = messages.scrollHeight; };
-  const bubble = (role) => { const el = document.createElement('div'); el.className = `admin-ai-bubble admin-ai-${role}`; messages.appendChild(el); scrollDown(); return el; };
-  const safeInternalUrl = (raw) => (typeof raw === 'string' && raw.startsWith('/')) ? raw : null;
+  const atBottom = () => messages.scrollHeight - messages.clientHeight - messages.scrollTop < 36;
+  const bubble = (role) => { const el = document.createElement('div'); el.className = `admin-ai-bubble admin-ai-${role}`; messages.appendChild(el); return el; };
+  const drawAnswer = (el, text) => {
+    if (window.PrismMarkdown) window.PrismMarkdown.render(el, text);
+    else el.textContent = text;
+  };
+  function safeInternalUrl(raw) {
+    if (typeof raw !== "string" || !/^\/(?!\/)/.test(raw) || /[\s\\\u0000-\u001f\u007f]/.test(raw)) return null;
+    try {
+      const url = new URL(raw, location.origin);
+      if (url.origin !== location.origin || url.pathname.startsWith("//")) return null;
+      return url.pathname + url.search + url.hash;
+    } catch {
+      return null;
+    }
+  }
 
-  function renderPayload(data) {
-    const box = bubble('bot');
-    const text = document.createElement('div');
-    text.className = 'admin-ai-text';
-    text.textContent = String(data.message || '');
-    box.appendChild(text);
+  function renderPayload(data, box, answer) {
+    const followLatest = atBottom();
+    answer.inert = false;
+    drawAnswer(answer, data.message);
 
     const items = Array.isArray(data.items) ? data.items.slice(0, 6) : [];
     if (items.length) {
@@ -1319,55 +1334,128 @@ renderSync();
       link.textContent = '查看完整数据结果 ↗';
       box.appendChild(link);
     }
-    scrollDown();
+    if (followLatest) scrollDown();
   }
 
-  async function send(raw) {
+  async function send(raw, retry = false) {
     const question = String(raw || '').trim();
-    if (!question || busy) return;
-    busy = true;
-
-    const userBubble = bubble('user');
-    userBubble.textContent = question;
-    const loading = bubble('bot');
-    loading.classList.add('admin-ai-loading');
-    loading.textContent = '正在思考，可能需要较长时间…';
-
+    if (!question || pending) return;
+    retryButton?.remove();
+    retryButton = null;
     const controller = new AbortController();
+    pending = controller;
+    clear.disabled = false;
+    sendButton.disabled = true;
+    if (!retry) bubble('user').textContent = question;
+    const box = bubble('bot');
+    const answer = document.createElement('div');
+    answer.className = 'admin-ai-text';
+    answer.inert = true;
+    const status = document.createElement('p');
+    status.className = 'admin-ai-loading';
+    status.setAttribute('role', 'status');
+    status.textContent = '等待响应…';
+    box.append(answer, status);
+    scrollDown();
+
+    const transport = window.PrismAiStream;
+    const current = () => pending === controller;
+    const draft = transport?.createDraft((text) => {
+      if (!current()) return;
+      const followLatest = atBottom();
+      status.remove();
+      drawAnswer(answer, text);
+      if (followLatest) scrollDown();
+    });
+    const fail = (message) => {
+      if (!current()) return;
+      const followLatest = atBottom();
+      status.remove();
+      const partial = draft?.hasText();
+      if (partial) draft.flush();
+      answer.inert = false;
+      const error = document.createElement('p');
+      error.className = 'ai-stream-notice';
+      error.textContent = partial ? '回复中断，以上内容未完成。' : message;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ai-action ai-retry';
+      button.textContent = '重试';
+      button.addEventListener('click', () => {
+        if (pending || retryButton !== button) return;
+        box.remove();
+        send(question, true);
+        input.focus({ preventScroll: true });
+      });
+      box.append(error, button);
+      retryButton = button;
+      if (followLatest) scrollDown();
+    };
     const timer = setTimeout(() => controller.abort(), 120000);
     try {
       const response = await fetch('/api/control/ai', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(transport ? { Accept: 'text/event-stream, application/json' } : {}),
+        },
         body: JSON.stringify({ question }),
         cache: 'no-store',
         signal: controller.signal,
       });
-      const payload = await response.json().catch(() => null);
-      loading.remove();
-      if (!response.ok || !payload) {
-        const errBubble = bubble('bot');
-        errBubble.textContent = payload?.error || '请求失败，请稍后再试。';
+      const payload = transport
+        ? await transport.readResponse(response, {
+            signal: controller.signal,
+            onPhase: (phase) => {
+              if (!current()) return;
+              const followLatest = atBottom();
+              if (!status.isConnected) box.append(status);
+              status.textContent = { catalog: '正在查找收录报价…', model: '正在生成回复…', verify: '正在核对结果…' }[phase];
+              if (followLatest) scrollDown();
+            },
+            onDelta: text => { if (current()) draft.append(text); },
+          })
+        : await response.json().catch(() => null);
+      if (!current()) return;
+      if (!response.ok || typeof payload?.message !== 'string') {
+        fail(payload?.error || '请求失败，请稍后再试。');
         return;
       }
-      renderPayload(payload);
-    } catch {
-      loading.remove();
-      const errBubble = bubble('bot');
-      errBubble.textContent = '请求超时或网络异常，请稍后再试。';
+      status.remove();
+      draft?.cancel();
+      renderPayload(payload, box, answer);
+    } catch (error) {
+      fail(error?.publicMessage || '请求超时或网络异常，请稍后再试。');
     } finally {
       clearTimeout(timer);
-      busy = false;
+      draft?.cancel();
+      if (current()) {
+        pending = null;
+        sendButton.disabled = false;
+      }
     }
   }
 
+  clear.addEventListener('click', () => {
+    const active = pending;
+    pending = null;
+    active?.abort();
+    retryButton = null;
+    messages.replaceChildren();
+    input.value = '';
+    sendButton.disabled = false;
+    clear.disabled = true;
+    input.focus({ preventScroll: true });
+  });
   toggle.addEventListener('click', () => { if (panel.hidden) openPanel(); else closePanel(); });
-  closeBtn.addEventListener('click', closePanel);
+  closeBtn.addEventListener('click', () => { closePanel(); toggle.focus(); });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
+    if (pending || !input.value.trim()) return;
     const question = input.value;
     input.value = '';
     send(question);
+    input.focus({ preventScroll: true });
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !panel.hidden) { closePanel(); toggle.focus(); }

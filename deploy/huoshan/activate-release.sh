@@ -105,10 +105,11 @@ for endpoint in http://127.0.0.1:8787 https://parity.sirhao.top; do
       cmp asset.check "$release/public$asset"
     fi
   done
-  for asset in styles.css app.js phone.css phone.js i18n.js select-picker.js sponsors.js sponsor-crop.js desktop.css ai-assistant.js tools/compare.svg tools/frames.svg; do
+  for asset in styles.css app.js phone.css phone.js i18n.js select-picker.js sponsors.js sponsor-crop.js desktop.css ai-markdown.js ai-stream.js ai-assistant.js tools/compare.svg tools/frames.svg; do
     # Probe the URL used by the real page, including its cache-busting version.
     asset_url="$(grep -m1 -Eo "/${asset%.*}\\.${asset##*.}(\?v=[a-zA-Z0-9._-]+)?" "$release/public/index.html")"
     grep -Fq "$asset_url" home.html
+    if [[ "$asset" == ai-markdown.js || "$asset" == ai-stream.js ]]; then grep -Fq "$asset_url" admin.html; fi
     if [[ "$endpoint" == http://127.0.0.1:8787 ]]; then
       "${fetch[@]}" --fail "$endpoint$asset_url" -o asset.check
       cmp asset.check "$release/public/$asset"

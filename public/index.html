@@ -33,11 +33,11 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=tools-tab-2" />
+    <link rel="stylesheet" href="/styles.css?v=ai-stream-1" />
     <link rel="stylesheet" href="/phone.css?v=tools-tab-2" />
     <link rel="stylesheet" href="/kun-pet.css?v=pet-2" />
     <link rel="stylesheet" href="/desktop.css?v=desktop-a-1" media="(min-width: 1041px)" />
-    <script src="/i18n.js?v=tools-tab-2" defer></script>
+    <script src="/i18n.js?v=ai-chat-1" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
     <script src="/app.js?v=tools-tab-2" defer></script>
   </head>
@@ -782,11 +782,14 @@
               <strong id="aiPanelTitle" data-i18n="aiAssistant.title">AI 检索助手</strong>
               <small data-i18n="aiAssistant.subtitle">比价筛选 · 开店指南</small>
             </div>
-            <button class="ai-panel-close" id="aiAssistantClose" type="button" aria-label="关闭助手" data-i18n-aria="aiAssistant.close">×</button>
+            <div class="ai-panel-actions">
+              <button class="ai-new-chat" id="aiNewChat" type="button" title="清空当前对话" data-i18n-title="aiAssistant.clear" data-i18n="aiAssistant.newChat" disabled>新对话</button>
+              <button class="ai-panel-close" id="aiAssistantClose" type="button" aria-label="关闭助手" data-i18n-aria="aiAssistant.close">×</button>
+            </div>
           </header>
-          <div class="ai-messages" id="aiMessages" role="log" aria-live="polite" aria-relevant="additions">
+          <div class="ai-messages" id="aiMessages" role="log" tabindex="0" aria-label="聊天记录" data-i18n-aria="aiAssistant.transcript" aria-live="polite" aria-relevant="additions">
             <div class="ai-bubble ai-bubble-bot">
-              <p data-i18n="aiAssistant.greeting">你好，我可以帮你按品牌、套餐和价格筛选商品，也能回答开店、对接码、收录和赞助等问题。</p>
+              <p data-i18n="aiAssistant.greeting">你好！我可以帮你找报价、查店铺和了解开店流程。可以先说你想找什么，再补充预算或套餐要求。</p>
             </div>
           </div>
           <div class="ai-suggestions" id="aiSuggestions"></div>
@@ -806,7 +809,9 @@
     <script src="/sponsor-crop.js?v=sponsor-4x3" defer></script>
     <script src="/sponsors.js?v=top-ad-1" defer></script>
     <script src="/kun-pet.js?v=pet-2" type="module"></script>
-    <script src="/ai-assistant.js?v=catalog-review-2" defer></script>
+    <script src="/ai-markdown.js?v=md-1" defer></script>
+    <script src="/ai-stream.js?v=ai-stream-1" defer></script>
+    <script src="/ai-assistant.js?v=ai-stream-2" defer></script>
     <script src="/phone.js?v=tools-tab-2" defer></script>
   </body>
 </html>

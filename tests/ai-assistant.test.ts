@@ -213,14 +213,47 @@ describe("POST /api/ai", () => {
     expect(payload.suggestions.length).toBeGreaterThan(0);
   });
 
-  it("相同问题命中缓存", async () => {
-    const question = `缓存测试-${Date.now()}`;
-    const first = await ask(question);
-    const firstPayload = await first.json() as { meta: { cached: boolean } };
-    expect(firstPayload.meta.cached).toBe(false);
-    const second = await ask(question);
-    const secondPayload = await second.json() as { meta: { cached: boolean } };
-    expect(secondPayload.meta.cached).toBe(true);
+  it("重复的指南问题各走一次模型，不读取也不覆盖历史缓存", async () => {
+    const question = "怎么开店？";
+    const base = "https://realtime-model.example/v1";
+    const model = "test-realtime";
+    await env.DB.prepare("UPDATE admin_settings SET ai_api_base=?, ai_api_key=?, ai_model=? WHERE id=1")
+      .bind(base, "fixture-only", model).run();
+    const oldResponse = JSON.stringify({ type: "answer", intent: "guide", message: "旧缓存内容",
+      meta: { source: "model", cached: false } });
+    const keys = [];
+    for (const version of ["catalog-v4", "catalog-v5"]) {
+      const content = version + "\0" + model + "@" + base + "\0" + question.normalize("NFKC").toLowerCase();
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+      const key = Array.from(new Uint8Array(digest), c => c.toString(16).padStart(2, "0")).join("");
+      keys.push(key);
+      await env.DB.prepare("INSERT INTO ai_cache (cache_key,intent,response_json,created_at,expires_at) VALUES (?,?,?,?,?)")
+        .bind(key, "guide", oldResponse, "2026-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z").run();
+    }
+
+    let replies = 0;
+    const modelFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      expect(String(url)).toBe(base + "/chat/completions");
+      const body = JSON.parse(String(init?.body));
+      expect(body.messages[1].content).toContain("开店");
+      return Response.json({ choices: [{ message: { content: `实时说明 ${++replies}` } }] });
+    });
+    try {
+      for (const index of [1, 2]) {
+        const response = await ask(question);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+        expect(await response.json()).toMatchObject({ message: `实时说明 ${index}`, meta: { source: "model", cached: false } });
+      }
+      expect(modelFetch).toHaveBeenCalledTimes(2);
+      for (const key of keys) {
+        expect(await env.DB.prepare("SELECT response_json FROM ai_cache WHERE cache_key=?").bind(key).first())
+          .toEqual({ response_json: oldResponse });
+      }
+      expect(await env.DB.prepare("SELECT count(*) AS count FROM ai_cache").first()).toEqual({ count: keys.length });
+    } finally {
+      for (const key of keys) await env.DB.prepare("DELETE FROM ai_cache WHERE cache_key=?").bind(key).run();
+      await env.DB.prepare("UPDATE admin_settings SET ai_api_base=NULL, ai_api_key=NULL, ai_model=NULL WHERE id=1").run();
+    }
   });
 
   it("拒绝空问题与超长问题", async () => {
@@ -235,8 +268,8 @@ describe("POST /api/ai", () => {
     expect(response.status).toBe(405);
   });
 
-  it("配置模型后隔离旧规则缓存，支持店铺入口返回与轮次上限总结", async () => {
-    const question = `模型切换缓存隔离-${Date.now()}`;
+  it("配置模型后现场回答，支持店铺入口返回与轮次上限总结", async () => {
+    const question = `怎么开店与管理档案？（测试-${Date.now()}）`;
     const firstRule = await (await ask(question)).json() as { meta: { source: string; cached: boolean } };
     expect(firstRule.meta.source).toBe("rule");
 

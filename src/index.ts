@@ -17,8 +17,8 @@ import { handleAiRequest } from "./routes/ai";
 import { applyHtmlLocale, handleLocaleApi, isLocalizedHtmlPath, resolveRequestLocale } from "./i18n/locale";
 
 const HOME_ASSET_PRELOADS = [
-  '</styles.css?v=tools-tab-2>; rel=preload; as=style',
-  '</i18n.js?v=tools-tab-2>; rel=preload; as=script',
+  '</styles.css?v=ai-stream-1>; rel=preload; as=style',
+  '</i18n.js?v=ai-chat-1>; rel=preload; as=script',
   '</select-picker.js?v=20261119-dropdowns>; rel=preload; as=script',
   '</app.js?v=tools-tab-2>; rel=preload; as=script',
 ].join(", ");

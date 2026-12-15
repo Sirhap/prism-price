@@ -2,13 +2,15 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
   <meta name="robots" content="noindex,nofollow">
   <title>管理后台 · 棱镜比价</title>
   <link rel="icon" href="/favicon.svg">
-  <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/admin/admin.2cf6c9553611.css">
-  <script type="module" src="/admin/admin.8778ed69e55b.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=ai-stream-1">
+  <link rel="stylesheet" href="/admin/admin.d07cfc0a2449.css">
+  <script src="/ai-markdown.js?v=md-1" defer></script>
+  <script src="/ai-stream.js?v=ai-stream-1" defer></script>
+  <script type="module" src="/admin/admin.33512df7c52c.js"></script>
 </head>
 <body>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
@@ -477,17 +479,20 @@
 </div>
 
 <div id="adminAi" class="admin-ai">
-  <button id="adminAiToggle" class="admin-ai-toggle" type="button" aria-expanded="false" aria-label="AI 助手" title="AI 助手">
+  <button id="adminAiToggle" class="admin-ai-toggle" type="button" aria-expanded="false" aria-controls="adminAiPanel" aria-haspopup="dialog" aria-label="AI 助手" title="AI 助手">
     <span class="admin-ai-toggle-icon" aria-hidden="true">✦</span>
   </button>
-  <section id="adminAiPanel" class="admin-ai-panel" aria-label="AI 助手面板" hidden>
+  <section id="adminAiPanel" class="admin-ai-panel" role="dialog" aria-labelledby="adminAiTitle" hidden>
     <header class="admin-ai-head">
-      <div class="admin-ai-title"><strong>AI 助手</strong><small>模型直连 · 不限速</small></div>
-      <button id="adminAiClose" class="admin-ai-close" type="button" aria-label="关闭">×</button>
+      <div class="admin-ai-title"><strong id="adminAiTitle">AI 助手</strong><small>模型直连 · 不限速</small></div>
+      <div class="ai-panel-actions">
+        <button id="adminAiNewChat" class="ai-new-chat" type="button" title="清空当前对话" disabled>新对话</button>
+        <button id="adminAiClose" class="admin-ai-close" type="button" aria-label="关闭">×</button>
+      </div>
     </header>
-    <div id="adminAiMessages" class="admin-ai-messages" aria-live="polite"></div>
+    <div id="adminAiMessages" class="admin-ai-messages" role="log" tabindex="0" aria-label="聊天记录" aria-live="polite" aria-relevant="additions"></div>
     <form id="adminAiForm" class="admin-ai-form">
-      <input id="adminAiInput" type="text" autocomplete="off" placeholder="运营数据、店铺、报价或任意问题…">
+      <input id="adminAiInput" type="text" autocomplete="off" aria-label="向后台 AI 提问" placeholder="运营数据、店铺、报价或任意问题…">
       <button class="btn btn-primary" type="submit">发送</button>
     </form>
   </section>

@@ -1,6 +1,6 @@
 /**
  * 悬浮 AI 检索助手：面板交互、请求 /api/ai、渲染报价卡片与指南回答。
- * 对话仅保留在当前面板会话中，关闭面板或刷新页面后清空。
+ * 对话仅保留在当前页面内存中。关闭面板不清空，开始新对话或刷新页面才重置。
  */
 (() => {
   const toggle = document.getElementById("aiAssistantToggle");
@@ -10,7 +10,10 @@
   const input = document.getElementById("aiInput");
   const messages = document.getElementById("aiMessages");
   const suggestions = document.getElementById("aiSuggestions");
-  if (!toggle || !panel || !form || !input || !messages || !suggestions) return;
+  const newChat = document.getElementById("aiNewChat");
+  const send = document.getElementById("aiSend");
+  const greeting = messages?.firstElementChild;
+  if (!toggle || !panel || !form || !input || !messages || !suggestions || !newChat || !send || !greeting) return;
 
   const t = (zh, en) => {
     try {
@@ -28,8 +31,14 @@
     { zh: "价格是实时的吗", en: "Is pricing real-time?" },
   ];
 
-  let lastQuestion = "";
-  let busy = false;
+  const MAX_HISTORY = 16;
+  const MAX_CONTEXT = 2048;
+  const HISTORY_LIMIT = 200;
+  const history = [];
+  let context;
+  let inFlight = null;
+  let transcriptController = new AbortController();
+  let retryButton = null;
   let panelOpener = toggle;
 
   // 清理早期版本可能写入的持久化记录，本版本只保留当前页面内的记录
@@ -59,19 +68,42 @@
     messages.scrollTop = messages.scrollHeight;
   }
 
-  function addBubble(role, text) {
+  function atBottom() {
+    return messages.scrollHeight - messages.clientHeight - messages.scrollTop < 36;
+  }
+
+  function drawAnswer(answer, text) {
+    if (window.PrismMarkdown) window.PrismMarkdown.render(answer, text);
+    else answer.textContent = text;
+  }
+
+  function addBubble(role, text, allowMarkdown = false) {
+    const followLatest = role === "user" || atBottom();
     const bubble = document.createElement("div");
     bubble.className = `ai-bubble ai-bubble-${role}`;
-    const paragraph = document.createElement("p");
-    paragraph.textContent = text;
-    bubble.appendChild(paragraph);
+    const answer = document.createElement(allowMarkdown ? "div" : "p");
+    const speaker = document.createElement("span");
+    speaker.className = "sr-only";
+    speaker.textContent = role === "user" ? t("你：", "You: ") : t("助手：", "Assistant: ");
+    bubble.append(speaker, answer);
+    if (allowMarkdown) {
+      answer.className = "ai-answer";
+      if (text) drawAnswer(answer, text);
+    } else answer.textContent = text;
     messages.appendChild(bubble);
-    scrollToBottom();
+    if (followLatest) scrollToBottom();
     return bubble;
   }
 
   function safeInternalUrl(raw) {
-    return typeof raw === "string" && raw.startsWith("/") ? raw : null;
+    if (typeof raw !== "string" || !/^\/(?!\/)/.test(raw) || /[\s\\\u0000-\u001f\u007f]/.test(raw)) return null;
+    try {
+      const url = new URL(raw, location.origin);
+      if (url.origin !== location.origin || url.pathname.startsWith("//")) return null;
+      return url.pathname + url.search + url.hash;
+    } catch {
+      return null;
+    }
   }
 
   function safeExternalUrl(raw) {
@@ -195,24 +227,27 @@
   }
 
   /** 在气泡内直接渲染真实报价卡片，数据来自现有 /api/products。 */
-  async function renderProducts(bubble, apiUrl) {
+  async function renderProducts(bubble, apiUrl, signal) {
     const wrap = document.createElement("div");
     wrap.className = "ai-products";
     const loading = document.createElement("span");
     loading.className = "ai-products-loading";
     loading.textContent = t("正在加载报价…", "Loading prices…");
     wrap.appendChild(loading);
+    const followLatest = atBottom();
     bubble.appendChild(wrap);
-    scrollToBottom();
+    if (followLatest) scrollToBottom();
     try {
-      const load = () => fetch(apiUrl, { headers: { Accept: "application/json" } });
+      const load = () => fetch(apiUrl, { headers: { Accept: "application/json" }, signal });
       let response = await load();
       if (response.headers.get("X-Prism-Verification") === "required") {
         const { resumeProductFetch } = await import("/product-verification.mjs");
-        response = await resumeProductFetch(response, load);
+        response = await resumeProductFetch(response, load, signal);
       }
       if (!response.ok) throw new Error("Product query unavailable");
       const data = await response.json();
+      if (signal.aborted) return;
+      const followLatest = atBottom();
       const items = Array.isArray(data?.items) ? data.items.slice(0, 4) : [];
       wrap.replaceChildren();
       if (items.length === 0) {
@@ -220,18 +255,22 @@
         empty.className = "ai-products-empty";
         empty.textContent = t("暂时没有匹配的报价，可以换个说法试试。", "No matching prices. Try another phrasing.");
         wrap.appendChild(empty);
+        if (followLatest) scrollToBottom();
         return;
       }
       items.forEach((item) => wrap.appendChild(buildProductCard(item)));
       const total = Number(data.total || 0);
       if (total > items.length) addActionLink(bubble, apiUrl, total);
-      scrollToBottom();
+      if (followLatest) scrollToBottom();
     } catch {
+      if (signal.aborted) return;
+      const followLatest = atBottom();
       wrap.replaceChildren();
       const failed = document.createElement("span");
       failed.className = "ai-products-empty";
       failed.textContent = t("报价加载失败，请稍后再试。", "Failed to load prices.");
       wrap.appendChild(failed);
+      if (followLatest) scrollToBottom();
     }
   }
 
@@ -254,17 +293,21 @@
     if (wrap.childElementCount > 0) bubble.appendChild(wrap);
   }
 
-  function addRetry(bubble) {
-    if (!lastQuestion) return;
+  function addRetry(bubble, question) {
+    const followLatest = atBottom();
     const button = document.createElement("button");
     button.type = "button";
     button.className = "ai-action ai-retry";
     button.textContent = t("重试", "Retry");
     button.addEventListener("click", () => {
+      if (inFlight || retryButton !== button) return;
       bubble.remove();
-      sendQuestion(lastQuestion);
+      sendQuestion(question, true);
+      input.focus({ preventScroll: true });
     });
     bubble.appendChild(button);
+    retryButton = button;
+    if (followLatest) scrollToBottom();
   }
 
   function renderSuggestions(items) {
@@ -275,7 +318,11 @@
       button.className = "ai-chip";
       const label = t(item.zh, item.en);
       button.textContent = label;
-      button.addEventListener("click", () => sendQuestion(label));
+      button.addEventListener("click", () => {
+        if (inFlight) return;
+        sendQuestion(label);
+        input.focus({ preventScroll: true });
+      });
       suggestions.appendChild(button);
     });
   }
@@ -303,7 +350,6 @@
         wrap.append(...cards);
         cards.find(card => card.hasAttribute("href"))?.focus();
         more.remove();
-        scrollToBottom();
       });
       bubble.appendChild(more);
     }
@@ -316,58 +362,150 @@
         `Showing the first ${items.length} of ${count} results. Add a specification or budget to narrow the search.`);
       bubble.appendChild(note);
     }
-    scrollToBottom();
   }
 
-  function renderPayload(payload) {
-    const bubble = addBubble("bot", String(payload.message || ""));
+  function renderPayload(payload, bubble) {
+    const followLatest = atBottom();
+    const answer = bubble.querySelector(".ai-answer");
+    answer.inert = false;
+    drawAnswer(answer, payload.message);
+    const apiUrl = safeInternalUrl(payload.apiUrl);
     if (Array.isArray(payload.items)) {
-      if (payload.items.length) renderItemCards(bubble, payload.items, payload.apiUrl, payload.total, payload.catalogReview?.status);
-    } else if ((payload.type === "compare" || payload.type === "mixed") && safeInternalUrl(payload.apiUrl)) {
-      void renderProducts(bubble, payload.apiUrl);
-    } else if (payload.apiUrl) {
-      addActionLink(bubble, payload.apiUrl);
+      if (payload.items.length) renderItemCards(bubble, payload.items, apiUrl, payload.total, payload.catalogReview?.status);
+    } else if ((payload.type === "compare" || payload.type === "mixed") && apiUrl) {
+      void renderProducts(bubble, apiUrl, transcriptController.signal);
+    } else if (apiUrl) {
+      addActionLink(bubble, apiUrl);
     }
     addSources(bubble, payload.sources);
     if (Array.isArray(payload.suggestions) && payload.suggestions.length > 0) {
       renderSuggestions(payload.suggestions.map((question) => ({ zh: question, en: question })));
     }
+    if (followLatest) scrollToBottom();
   }
 
-  async function sendQuestion(raw) {
-    const question = String(raw || "").trim();
-    if (!question || busy) return;
-    lastQuestion = question;
-    busy = true;
+  function resetConversation() {
+    const pending = inFlight;
+    inFlight = null;
+    pending?.abort();
+    transcriptController.abort();
+    transcriptController = new AbortController();
+    history.length = 0;
+    context = undefined;
+    retryButton = null;
+    messages.replaceChildren(greeting);
+    messages.scrollTop = 0;
+    input.value = "";
+    send.disabled = false;
+    newChat.disabled = true;
+    renderSuggestions(INITIAL_SUGGESTIONS);
+    input.focus({ preventScroll: true });
+  }
+
+  async function sendQuestion(raw, retry = false) {
+    const question = String(raw || "").trim().slice(0, HISTORY_LIMIT);
+    if (!question || inFlight) return;
+    retryButton?.remove();
+    retryButton = null;
+    const request = new AbortController();
+    inFlight = request;
+    send.disabled = true;
+    newChat.disabled = false;
     renderSuggestions([]);
-    addBubble("user", question);
-    const loading = addBubble("bot", t("正在查询，可能需要十几秒…", "Searching, this may take a few seconds…"));
-    loading.classList.add("ai-loading");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 65000);
+    if (!retry) addBubble("user", question);
+    const bubble = addBubble("bot", "", true);
+    const answer = bubble.querySelector(".ai-answer");
+    answer.inert = true;
+    const status = document.createElement("p");
+    status.className = "ai-loading";
+    status.setAttribute("role", "status");
+    status.textContent = t("等待响应…", "Waiting for a response…");
+    bubble.append(status);
+    scrollToBottom();
+
+    const transport = window.PrismAiStream;
+    const current = () => inFlight === request;
+    const draft = transport?.createDraft((text) => {
+      if (!current()) return;
+      const followLatest = atBottom();
+      status.remove();
+      drawAnswer(answer, text);
+      if (followLatest) scrollToBottom();
+    });
+    const notePhase = (phase) => {
+      if (!current()) return;
+      const followLatest = atBottom();
+      if (!status.isConnected) bubble.append(status);
+      status.textContent = {
+        catalog: t("正在查找收录报价…", "Checking indexed prices…"),
+        model: t("正在生成回复…", "Preparing a reply…"),
+        verify: t("正在核对结果…", "Verifying results…"),
+      }[phase];
+      if (followLatest) scrollToBottom();
+    };
+    const fail = (message) => {
+      if (!current()) return;
+      status.remove();
+      const partial = draft?.hasText();
+      if (partial) draft.flush();
+      answer.inert = false;
+      const error = document.createElement("p");
+      error.className = "ai-stream-notice";
+      error.textContent = partial
+        ? t("回复中断，以上内容未完成。", "The reply was interrupted and is incomplete.")
+        : message;
+      bubble.append(error);
+      addRetry(bubble, question);
+    };
+    const timer = setTimeout(() => request.abort(), 65000);
     try {
       const response = await fetch("/api/ai", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
-        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          ...(transport ? { Accept: "text/event-stream, application/json" } : {}),
+        },
+        body: JSON.stringify({ question, ...(history.length ? { history } : {}), ...(context ? { context } : {}) }),
+        cache: "no-store",
+        signal: request.signal,
       });
-      const payload = await response.json().catch(() => null);
-      loading.remove();
-      if (!response.ok || !payload) {
-        addRetry(addBubble("bot", payload?.error || t("请求失败，请稍后再试。", "Request failed. Please try again.")));
+      const payload = transport
+        ? await transport.readResponse(response, {
+            signal: request.signal,
+            onPhase: notePhase,
+            onDelta: text => { if (current()) draft.append(text); },
+          })
+        : await response.json().catch(() => null);
+      // 不允许旧请求把内容重新写到已经清空的记录或下一轮对话。
+      if (!current()) return;
+      if (!response.ok || typeof payload?.message !== "string") {
+        fail(payload?.error || t("请求失败，请稍后再试。", "Request failed. Please try again."));
         return;
       }
-      renderPayload(payload);
-    } catch {
-      loading.remove();
-      addRetry(addBubble("bot", t("网络异常或响应超时，请稍后再试。", "Network error or timeout. Please try again.")));
+      status.remove();
+      draft?.cancel();
+      if (Object.hasOwn(payload, "context") && payload.context === null) {
+        context = undefined;
+        history.length = 0;
+      } else {
+        history.push(question);
+        if (history.length > MAX_HISTORY) history.shift();
+        if (typeof payload.context === "string" && payload.context.length <= MAX_CONTEXT) context = payload.context;
+      }
+      renderPayload(payload, bubble);
+    } catch (error) {
+      fail(error?.publicMessage || t("网络异常或响应超时，请稍后再试。", "Network error or timeout. Please try again."));
     } finally {
       clearTimeout(timer);
-      busy = false;
+      draft?.cancel();
+      if (current()) {
+        inFlight = null;
+        send.disabled = false;
+      }
     }
   }
 
+  newChat.addEventListener("click", resetConversation);
   toggle.addEventListener("click", () => {
     if (panel.hidden) openPanel();
     else closePanel();
@@ -375,9 +513,11 @@
   closeBtn?.addEventListener("click", () => closePanel(true));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (inFlight || !input.value.trim()) return;
     const question = input.value;
     input.value = "";
     sendQuestion(question);
+    input.focus({ preventScroll: true });
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !panel.hidden) {

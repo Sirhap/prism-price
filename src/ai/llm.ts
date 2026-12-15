@@ -1,3 +1,5 @@
+import { readProviderStream } from "./providerStream";
+
 /** OpenAI 兼容模型的可选配置；未配置时助手完全走规则层。 */
 export interface LlmConfig {
   baseUrl: string;
@@ -43,11 +45,6 @@ type LlmEnv = Env & {
   AI_API_KEY?: string;
   AI_MODEL?: string;
 };
-
-/** 生成用于区分模型配置的缓存指纹（不含 API Key 明文）。 */
-export function getLlmConfigFingerprint(config: LlmConfig | null): string {
-  return config ? `${config.model}@${config.baseUrl}` : "rule";
-}
 
 /**
  * 读取模型配置：后台 admin_settings 优先，未配置时回退环境变量。
@@ -99,8 +96,10 @@ interface ChatRequestBody {
 
 interface ChatResponseBody {
   choices?: Array<{
+    finish_reason?: string | null;
     message?: {
       content?: string | null;
+      refusal?: unknown;
       tool_calls?: Array<{
         id?: string;
         type?: string;
@@ -128,16 +127,18 @@ class ProviderRedirectError extends Error {
 
 async function sendChatFetch(config: LlmConfig,
                              body: ChatRequestBody,
-                             signal: AbortSignal): Promise<Response> {
+                             signal: AbortSignal,
+                             stream = false): Promise<Response> {
+  signal.throwIfAborted();
   const response = await fetch(chatCompletionsUrl(config.baseUrl), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Accept: "application/json",
+      Accept: stream ? "text/event-stream" : "application/json",
       Authorization: `Bearer ${config.apiKey}`,
     },
-    // Some compatible providers default to SSE, but both chat paths parse one JSON completion.
-    body: JSON.stringify({ ...body, stream: false }),
+    // Be explicit: some providers default to SSE even for structured tool calls.
+    body: JSON.stringify({ ...body, stream }),
     // Older workerd versions reject "error" before sending the request. Never follow a redirect with the key.
     redirect: "manual",
     signal,
@@ -177,21 +178,36 @@ async function providerText(response: Response): Promise<string> {
   }
 }
 
+function modelRequestLifetime(timeoutMs: number, caller?: AbortSignal) {
+  const control = new AbortController();
+  const forwarded = () => control.abort();
+  caller?.addEventListener("abort", forwarded, { once: true });
+  if (caller?.aborted) forwarded();
+  const timer = setTimeout(() => control.abort(), timeoutMs);
+  return {
+    signal: control.signal,
+    dispose() {
+      clearTimeout(timer);
+      caller?.removeEventListener("abort", forwarded);
+    },
+  };
+}
+
 async function postChat(
   config: LlmConfig,
   body: ChatRequestBody,
   timeoutMs: number,
+  caller?: AbortSignal,
 ): Promise<PostChatOutcome> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const lifetime = modelRequestLifetime(timeoutMs, caller);
   try {
-    let response = await sendChatFetch(config, body, controller.signal);
+    let response = await sendChatFetch(config, body, lifetime.signal);
     if (!response.ok) {
       let detail = await providerText(response);
       // 兼容要求 max_completion_tokens 的 OpenAI 新版推理模型
       if (response.status === 400 && body.max_tokens !== undefined && /max_completion_tokens/i.test(detail)) {
         const { max_tokens, ...rest } = body;
-        response = await sendChatFetch(config, { ...rest, max_completion_tokens: max_tokens }, controller.signal);
+        response = await sendChatFetch(config, { ...rest, max_completion_tokens: max_tokens }, lifetime.signal);
         if (response.ok) {
           return { ok: true, payload: JSON.parse(await providerText(response)) as ChatResponseBody };
         }
@@ -224,7 +240,7 @@ async function postChat(
     }));
     return { ok: false, reason: "network_error" };
   } finally {
-    clearTimeout(timer);
+    lifetime.dispose();
   }
 }
 
@@ -237,6 +253,7 @@ export async function callChatModel(
   maxTokens = 1200,
   timeoutMs = 20000,
   preloadedConfig?: LlmConfig | null,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const config = preloadedConfig === undefined ? await readLlmConfig(env, env.DB) : preloadedConfig;
   if (!config) return null;
@@ -245,10 +262,54 @@ export async function callChatModel(
     messages,
     max_tokens: maxTokens,
     temperature: 0.2,
-  }, timeoutMs);
+  }, timeoutMs, signal);
   if (!outcome.ok) return null;
   const content = outcome.payload.choices?.[0]?.message?.content;
   return typeof content === "string" && content.trim() ? content.trim() : null;
+}
+
+/** One token-streaming request for final prose. An unsupported stream never causes a second provider call. */
+export async function streamChatModel(config: LlmConfig,
+                                      messages: LlmMessage[],
+                                      options: { maxTokens: number; timeoutMs: number; signal?: AbortSignal; delta(text: string): void }): Promise<string | null> {
+  const lifetime = modelRequestLifetime(options.timeoutMs, options.signal);
+  try {
+    const response = await sendChatFetch(config, {
+      model: config.model, messages, max_tokens: options.maxTokens, temperature: 0.2,
+    }, lifetime.signal, true);
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      console.warn(JSON.stringify({ event: "ai_llm_http_error", status: response.status, model: config.model }));
+      return null;
+    }
+    const type = (response.headers.get("Content-Type") || "").toLowerCase().split(";")[0].trim();
+    if (type === "text/event-stream" && response.body) {
+      return await readProviderStream(response.body, options.delta, MAX_PROVIDER_BYTES);
+    }
+    // Some compatible endpoints ignore stream:true and return a normal completion.
+    if (type === "application/json") {
+      const payload = JSON.parse(await providerText(response)) as ChatResponseBody;
+      const choice = payload.choices?.[0];
+      if ((choice?.finish_reason && choice.finish_reason !== "stop") ||
+          choice?.message?.tool_calls?.length || choice?.message?.refusal) return null;
+      const text = choice?.message?.content;
+      return typeof text === "string" && text.trim() && text.length <= 8192 ? text.trim() : null;
+    }
+    void response.body?.cancel().catch(() => {});
+    return null;
+  } catch (error) {
+    if (!options.signal?.aborted) {
+      if (error instanceof ProviderRedirectError) {
+        console.warn(JSON.stringify({ event: "ai_llm_http_error", status: error.status, model: config.model }));
+      } else {
+        console.warn(JSON.stringify({ event: "ai_llm_stream_error", model: config.model,
+          error: error instanceof Error ? error.name : "unknown" }));
+      }
+    }
+    return null;
+  } finally {
+    lifetime.dispose();
+  }
 }
 
 /**
@@ -262,6 +323,7 @@ export async function callChatModelWithToolsOutcome(
   timeoutMs = 30000,
   preloadedConfig?: LlmConfig | null,
   toolChoice: "auto" | "none" = "auto",
+  signal?: AbortSignal,
 ): Promise<LlmToolOutcome> {
   const config = preloadedConfig === undefined ? await readLlmConfig(env, env.DB) : preloadedConfig;
   if (!config) return { ok: false, reason: "no_config" };
@@ -271,7 +333,7 @@ export async function callChatModelWithToolsOutcome(
     max_tokens: maxTokens,
     temperature: 0.2,
     ...(tools.length > 0 ? { tools, tool_choice: toolChoice } : {}),
-  }, timeoutMs);
+  }, timeoutMs, signal);
   if (!outcome.ok) return outcome;
   const message = outcome.payload.choices?.[0]?.message;
   if (!message) return { ok: false, reason: "http_error" };
