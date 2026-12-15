@@ -3898,6 +3898,37 @@ document.addEventListener("keydown", (event) => {
 });
 
 
+/** Both layouts render this one catalog. The AI panel and its state are also shared. */
+function mountToolItems(container) {
+  const template = document.querySelector("#toolItems");
+  if (!template || !container) return;
+  container.replaceChildren(template.content.cloneNode(true));
+  window.PrismI18n?.apply(container);
+}
+
+(() => {
+  const trigger = document.querySelector("#toolsOverviewBtn");
+  const dialog = document.querySelector("#toolsOverview");
+  const tools = dialog?.querySelector(".tools-overview-list");
+  if (!trigger || !dialog || !tools) return;
+  mountToolItems(tools);
+  trigger.addEventListener("click", () => {
+    if (!phoneLayout.matches && !dialog.open) dialog.showModal();
+  });
+  tools.addEventListener("click", (event) => {
+    if (!event.target.closest('[data-action="ai"]')) return;
+    // The AI panel's outside-click handler must not immediately close the panel.
+    event.stopPropagation();
+    dialog.close();
+    const toggle = document.querySelector("#aiAssistantToggle");
+    if (toggle?.getAttribute("aria-expanded") !== "true") toggle?.click();
+    else document.querySelector("#aiInput")?.focus();
+  });
+  phoneLayout.addEventListener("change", () => {
+    if (phoneLayout.matches && dialog.open) dialog.close();
+  });
+})();
+
 /** 用户提交店铺：确认地址后由服务端规范化并去重。 */
 (() => {
   const dialog = document.querySelector('#submitShopDialog');

@@ -40,7 +40,7 @@
     </header>
     <div class="ph-sort"></div>
     <div class="ph-feed"></div>
-    <section class="ph-tools" hidden></section>
+    <section class="ph-tools" hidden><h1>${L("工具箱", "Tools")}</h1><div class="ph-tool-items"></div></section>
     <nav class="ph-nav"></nav>
     <dialog class="ph-sheet" aria-labelledby="phTitle">
       <header><h2 id="phTitle"></h2><button data-action="close">${icon("close", 23)}</button></header>
@@ -62,6 +62,8 @@
   const search = document.querySelector("#searchForm");
   const nav = find("nav");
   const tools = find(".ph-tools");
+  const toolItems = find(".ph-tool-items");
+  mountToolItems(toolItems);
   let previousScroll = 0;
   const order = find(".ph-order select");
   const locations = new Map();
@@ -221,7 +223,7 @@
     updateButtons(nav, tabs.map(([key, glyph, label]) =>
       `<button data-action="${key}" ${current === key ? 'aria-current="page"' : ""}>${icon(glyph, 23)}${label}
         ${key === "library" && state.compareItems.length ? `<em>${state.compareItems.length}</em>` : ""}</button>`).join(""));
-    if (!tools.hidden) renderTools();
+    if (!tools.hidden) tools.querySelector("h1").textContent = L("工具箱", "Tools");
     const total = stores ? state.shopTotal : state.productsData?.total;
     find('[data-action="done"]').textContent = busy ? L("查询中…", "Loading…") : L(`查看结果（${total ?? 0}）`, `Results (${total ?? 0})`);
   }
@@ -257,13 +259,6 @@
         .map(([glyph, selector, label, note]) => `<button class="ph-row" data-trigger="${selector}">
           ${symbol(glyph)}<span><strong>${label}</strong><small>${note}</small></span>${icon("next", 17)}
         </button>`).join("")}</div>`;
-  }
-
-  function renderTools() {
-    updateButtons(tools, `<h1>${L("工具箱", "Tools")}</h1>
-      <button class="ph-feature" data-action="ai">${icon("ai", 32)}
-        <span><strong>${L("AI 帮找", "Ask AI")}</strong><small>${L("说出预算和需求，查找合适的报价", "Find offers within your budget")}</small></span>
-        ${icon("next", 20)}</button>`);
   }
 
   function toggleTools(show) {
@@ -385,6 +380,7 @@
     desktop.before(root);
     desktop.hidden = true;
     document.body.classList.add("phone");
+    window.PrismI18n?.apply(toolItems);
     window.prismPhone = { product, shop, sync, openOffers, refreshOffers, showResults };
     move(strip, root, root.firstChild);
     move(search, find(".ph-search"));

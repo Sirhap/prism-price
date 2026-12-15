@@ -3034,6 +3034,38 @@ html[data-theme="dark"] .toast-item {
   color: var(--accent);
 }
 
+.tools-overview {
+  width: min(470px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-lg);
+}
+.tools-overview::backdrop { background: rgb(9 11 20 / 64%); }
+.tools-overview h2 { margin: 0 38px 16px 0; font-size: 20px; }
+.tools-overview-list { display: grid; gap: 8px; }
+.tools-overview .tool-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tools-overview .tool-item:hover { border-color: var(--accent); }
+.tools-overview .tool-item > svg { flex: none; color: var(--accent); }
+.tools-overview .tool-item > span { flex: 1; min-width: 0; }
+.tools-overview .tool-item small { display: block; margin-top: 4px; color: var(--text-muted); }
+
 /* 工作台弹窗 */
 .workbench-header {
   display: flex;
@@ -3448,7 +3480,8 @@ html[data-theme="dark"] .toast-item {
 
   .wordmark-text small,
   .wordmark-tag,
-  .nav-pill-label {
+  .nav-pill-label,
+  #toolsOverviewBtn {
     display: none;
   }
 

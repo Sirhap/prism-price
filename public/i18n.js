@@ -43,6 +43,10 @@
     "home.workbenchSub": " & Compare",
     "home.workbenchTitle": "Open saved items and side-by-side comparison workbench",
     "home.themeAria": "Toggle light/dark theme",
+    "home.toolsOverview": "Tools",
+    "home.toolsClose": "Close tools",
+    "home.toolsAi": "Ask AI",
+    "home.toolsAiHint": "Find offers within your budget",
     "home.submitShop": "Submit Shop",
     "home.openStoreCta": "Open a Store",
     "home.tabProducts": "Compare Products",
@@ -598,16 +602,16 @@
 
   function applyDom(root = document) {
     if (typeof document === "undefined") return;
-    const pathKey = canonicalPathKey();
-    if (initialZhPageTitle === null) {
-      const metaLang = normalizeLang(document.querySelector('meta[name="prism-locale"]')?.getAttribute("content"));
-      // 仅在页面初始处于中文时记录原中文标题；若边缘已输出英文标题则使用兜底中文标题表
-      initialZhPageTitle = metaLang !== "en" ? document.title : (ZH_PAGE_TITLES[pathKey] || null);
-    }
-
     const isEn = currentLang === "en";
-    document.documentElement.lang = isEn ? "en" : "zh-CN";
-    document.documentElement.dataset.lang = currentLang;
+    if (root === document) {
+      if (initialZhPageTitle === null) {
+        const metaLang = normalizeLang(document.querySelector('meta[name="prism-locale"]')?.getAttribute("content"));
+        // 仅在页面初始处于中文时记录原中文标题；若边缘已输出英文标题则使用兜底中文标题表
+        initialZhPageTitle = metaLang !== "en" ? document.title : (ZH_PAGE_TITLES[canonicalPathKey()] || null);
+      }
+      document.documentElement.lang = isEn ? "en" : "zh-CN";
+      document.documentElement.dataset.lang = currentLang;
+    }
 
     const selectors = "[data-i18n],[data-i18n-html],[data-i18n-placeholder],[data-i18n-title],[data-i18n-aria]";
     const elements = root.querySelectorAll(selectors);
@@ -658,6 +662,9 @@
       }
     }
 
+    if (root !== document) return;
+
+    const pathKey = canonicalPathKey();
     const titleKey = `pageTitle.${pathKey}`;
     if (isEn && EN[titleKey]) {
       document.title = EN[titleKey];

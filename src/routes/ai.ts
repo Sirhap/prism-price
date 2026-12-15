@@ -1,10 +1,11 @@
 import { ADMIN_SYSTEM_PROMPT, runAgentWithOutcome, type AgentProductPreview } from "../ai/agent";
 import { hideTelegramContacts } from "../collector/shopPresentation";
-import { queryOffers } from "../ai/catalog";
-import { classifyIntent, describeFilters, exactBudget, EMPTY_FILTERS, type AiIntent, type IntentFilters } from "../ai/intent";
+import { hasCatalogTermAlternatives, queryOffers } from "../ai/catalog";
+import { classifyIntent, describeFilters, exactBudget, hasForeignBudget, EMPTY_FILTERS, type AiIntent, type IntentFilters } from "../ai/intent";
 import { matchKnowledge, QUICK_QUESTIONS, type KnowledgeSnippet } from "../ai/knowledge";
 import { callChatModel, getLlmConfigFingerprint, readLlmConfig, type LlmConfig, type LlmMessage } from "../ai/llm";
 import { normalizeProductQuery, type AppliedProductFilters } from "./search";
+import { handleGetShops } from "./api";
 
 /** 单 IP 每日体验次数上限 */
 const DAILY_LIMIT = 30;
@@ -117,7 +118,7 @@ function normalizeFilters(raw: IntentFilters): AppliedProductFilters {
   return normalizeProductQuery(params).appliedFilters;
 }
 
-function buildProductsApiUrl(filters: AppliedProductFilters, hideOutOfStock: boolean): string {
+function buildProductsApiUrl(filters: AppliedProductFilters, hideOutOfStock: boolean, budget: ReturnType<typeof exactBudget>): string {
   const params = new URLSearchParams();
   if (filters.q) params.set("q", filters.q);
   if (filters.group !== "all") params.set("group", filters.group);
@@ -125,6 +126,8 @@ function buildProductsApiUrl(filters: AppliedProductFilters, hideOutOfStock: boo
   if (filters.plan !== "all") params.set("plan", filters.plan);
   if (filters.duration !== "all") params.set("duration", filters.duration);
   if (filters.price !== "all") params.set("price", filters.price);
+  if (budget.min_price !== undefined) params.set("minPrice", String(budget.min_price));
+  if (budget.max_price !== undefined) params.set("maxPrice", String(budget.max_price));
   params.set("sort", filters.sort);
   if (hideOutOfStock) params.set("hideRecentOutOfStock", "1");
   params.set("page", "1");
@@ -173,21 +176,63 @@ function resolveAgentIntent(classificationIntent: AiIntent, hasItems: boolean, h
   return "guide";
 }
 
+/** Coerce only explicit directory queries; usage/help questions remain guide requests. */
+async function findIntegrationCodeShops(env: Env, question: string, group: string): Promise<AiAssistantPayload | null> {
+  const text = question.normalize("NFKC").toLowerCase();
+  if (!/(?:对接码|分销码|integration codes?)/.test(text) ||
+      !/(?:哪家|哪些|找(?:一下|一找|带|有)|列出|推荐|有没有|哪里有|\b(?:find|which|show)\b)/.test(text) ||
+      /怎么用|怎么(?:填|绑定|设置)|如何(?:使用|填|绑定|设置)|\bhow (?:to|do)\b/.test(text)) return null;
+  const systems = [
+    ["ldxp", /联动|链动|ldxp/], ["catfk", /云猫|catfk/], ["16688", /16688/],
+    ["dujiaoka", /独角数卡/], ["acg-faka", /二次元发卡/],
+  ] as const;
+  const matches = systems.filter(([, pattern]) => pattern.test(text));
+  if (matches.length > 1) {
+    return { type: "hint", intent: "guide", message: "请先指定一个卡网平台，或不指定平台，我再查公开对接码。",
+      meta: { source: "rule", cached: false } };
+  }
+  const params = new URLSearchParams({ hasIntegrationCode: "1", page: "1", pageSize: "6" });
+  if (group !== "all") params.set("brands", group);
+  if (matches.length) params.set("systemType", matches[0][0]);
+  const apiUrl = `/api/shops?${params}`;
+  try {
+    const response = await handleGetShops(new URL(apiUrl, "https://parity.sirhao.top"), env);
+    if (!response.ok) throw new Error("directory query failed");
+    const data = await response.json<{ shops: { shopName: string }[]; total: number }>();
+    const names = data.shops.slice(0, 4).map(row => hideTelegramContacts(row.shopName)).filter(Boolean);
+    const subject = group === "all" ? "" : `主营 ${group}、`;
+    return { type: "answer", intent: "guide", total: data.total, ...(data.total > 0 ? { apiUrl } : {}),
+      message: data.total > 0
+        ? `找到 ${data.total} 家${subject}公开了对接码的店铺${names.length ? `，如：${names.join("、")}` : ""}。打开店铺列表查看公开码。`
+        : `目录里没有${subject}公开对接码且符合条件的店铺。没有把未公开的码当成可用。`,
+      meta: { source: "rule", cached: false } };
+  } catch {
+    return { type: "hint", intent: "guide", message: "暂时无法读取公开对接码目录，请稍后再试。",
+      meta: { source: "rule", cached: false } };
+  }
+}
+
 async function buildPayload(
   env: Env,
   question: string,
   classification: ReturnType<typeof classifyIntent>,
   config: LlmConfig | null,
 ): Promise<BuiltPayload> {
+  const shops = await findIntegrationCodeShops(env, question, classification.filters.group);
+  if (shops) return { payload: shops, cacheTtlMs: null };
   let plainModelFallbackAllowed = false;
 
-  if (config) {
-    const agentOutcome = await runAgentWithOutcome(env, question, config);
+  const direct = classification.intent === "compare" && classification.strict;
+  if (config && !direct) {
+    const agentOutcome = await runAgentWithOutcome(env, question, config, { maxRounds: 4, toolTimeoutMs: 11000, summaryTimeoutMs: 9000 });
     const needsData = classification.intent === "compare" || classification.intent === "mixed";
     const needsOffers = /报价|价格|比价|最便宜|最低价|有货|现货|库存|缺货|price|cheapest|in stock/i.test(question);
-    const grounded = needsOffers ? agentOutcome.result?.queriedOffers : agentOutcome.result?.queriedCatalog;
-    if (agentOutcome.result && (!needsData || grounded)) {
-      const agent = agentOutcome.result;
+    const result = agentOutcome.result;
+    const grounded = needsOffers ? Boolean(result?.items?.length) : result?.queriedCatalog;
+    // An empty tool call is not evidence that a differently tokenized catalog lookup is empty.
+    const emptyOfferLookup = needsData && result?.queriedOffers && !result.items?.length;
+    if (result && !emptyOfferLookup && (!needsData || grounded)) {
+      const agent = result;
       const hasItems = Boolean(agent.items?.length);
       return {
         payload: {
@@ -208,15 +253,23 @@ async function buildPayload(
 
   const { intent } = classification;
   const filters = normalizeFilters(classification.filters);
-  const hideOutOfStock = !/包含缺货|含缺货|全部报价|缺货也看/.test(question);
+  const { stock, region, readyAccountOnly } = classification;
   const ruleTtl = config ? null : STATIC_CACHE_TTL_MS;
   const snippets = matchKnowledge(question);
 
   if (intent === "compare" || intent === "mixed") {
     const guide = intent === "mixed" && snippets.length ? "\n\n" + guideMessage(snippets) : "";
-    const available = hideOutOfStock && /有货|现货|in stock/i.test(question);
-    const stock = !hideOutOfStock ? "any" : available ? "available" : "recent";
+    if (hasForeignBudget(question) || classification.ambiguousRegion) {
+      return { payload: { type: "hint", intent,
+        message: hasForeignBudget(question) ? "站内报价以人民币计价。请告诉我人民币预算，我不会把外币金额当成元。" : "提到了多个商品地区。请先指定一个地区，我再查符合条件的报价。",
+        meta: { source: "rule", cached: false },
+      }, cacheTtlMs: null };
+    }
     const budget = exactBudget(question);
+    if (budget.min_price !== undefined && budget.max_price !== undefined && budget.min_price > budget.max_price) {
+      return { payload: { type: "hint", intent, message: "最低预算高于最高预算，请确认价格范围后重试。",
+        meta: { source: "rule", cached: false } }, cacheTtlMs: null };
+    }
     const hasBudget = budget.min_price !== undefined || budget.max_price !== undefined;
     if (hasBudget) filters.price = "all";
     try {
@@ -226,17 +279,29 @@ async function buildPayload(
         ORDER BY length(shop_name) DESC LIMIT 2`).bind(question).all<{ shop_name: string }>();
       const shop = names.results[0]?.shop_name;
       const shopName = shop && (names.results.length === 1 || shop.includes(names.results[1].shop_name)) ? shop : undefined;
-      const apiUrl = available || hasBudget || shopName ? undefined : buildProductsApiUrl(filters, hideOutOfStock);
-      const { items, total } = await queryOffers(env.DB, { ...filters, ...budget, shop_name: shopName, stock });
+      if (shopName && filters.q) {
+        filters.q = filters.q.replaceAll(shopName.normalize("NFKC").toLowerCase(), " ").trim().replace(/\s+/g, " ");
+      }
+      const apiUrl = (stock === "recent" || stock === "any") && !shopName && !region && !readyAccountOnly && !hasCatalogTermAlternatives(filters.q)
+        ? buildProductsApiUrl(filters, stock === "recent", budget) : undefined;
+      const { items, total } = await queryOffers(env.DB, {
+        ...filters, ...budget, shop_name: shopName, stock, region, ready_account_only: readyAccountOnly,
+      });
       const criteria = [
         hideTelegramContacts(shopName), describeFilters(filters),
         budget.min_price != null ? `≥${budget.min_price}元` : "",
         budget.max_price != null ? `≤${budget.max_price}元` : "",
-        available ? "有货" : "",
+        ({ available: "已标明有货", unknown: "库存未知", out: "明确缺货", any: "包含缺货" } as Record<string, string>)[stock],
+        region ? `地区 ${region.toUpperCase()}` : "",
       ].filter(Boolean).join(" · ");
+      const notes = [
+        readyAccountOnly ? "已排除明确标注的共享、席位和拼车，未标注的不代表独享。" : "",
+        filters.sort === "price-asc" && filters.duration === "all" &&
+          new Set(items.map(item => item.duration)).size > 1 ? "按人民币标价排序，周期不同，价格不宜直接比较。" : "",
+      ].filter(Boolean).join("");
       const message = total
-        ? `按「${criteria}」查到 ${total} 组报价。实际价格与库存以店铺页面为准。`
-        : "数据库中没有符合这些条件的报价，可调整关键词或筛选条件后再试。";
+        ? `按「${criteria}」查到 ${total} 组报价。${notes}实际价格与库存以店铺页面为准。`
+        : `目录里没有完全匹配「${criteria}」的报价。没有替你放宽条件。`;
       return {
         payload: {
           type: intent, intent, filters, message: message + guide, items, total,
@@ -338,7 +403,7 @@ export async function handleAiRequest(request: Request, env: Env): Promise<Respo
 
   const config = await readLlmConfig(env, env.DB);
   const normalizedQuestion = question.normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
-  const cacheKey = await sha256Hex(`catalog-v2\0${getLlmConfigFingerprint(config)}\0${normalizedQuestion}`);
+  const cacheKey = await sha256Hex(`catalog-v3\0${getLlmConfigFingerprint(config)}\0${normalizedQuestion}`);
   const cached = await readCache(env, cacheKey);
   if (cached) {
     return jsonResponse({ ...cached, meta: { ...cached.meta, cached: true } });

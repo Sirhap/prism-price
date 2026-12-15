@@ -117,6 +117,18 @@
     const meta = document.createElement("div");
     meta.className = "ai-product-meta";
     if (item.group) meta.appendChild(makeBadge(String(item.group), true));
+    const typeLabel = {
+      ready: t("成品账号", "Account"), recharge: t("代充 / 卡密", "Top-up / Code"),
+      api: t("API 中转", "API credits"), "sms-service": t("接码服务", "SMS service"),
+      tutorial: t("教程", "Tutorial"),
+    };
+    const duration = { day: t("日付", "Daily"), week: t("周付", "Weekly"),
+      month: t("月付", "Monthly"), quarter: t("季度", "Quarterly"),
+      "half-year": t("半年", "Six months"), year: t("年付", "Annual") };
+    if (Object.hasOwn(typeLabel, item.type)) meta.appendChild(makeBadge(typeLabel[item.type], false));
+    if (item.plan && item.plan !== "all") meta.appendChild(makeBadge(String(item.plan).toUpperCase(), false));
+    if (Object.hasOwn(duration, item.duration)) meta.appendChild(makeBadge(duration[item.duration], false));
+    else if (item.type === "ready") meta.appendChild(makeBadge(t("周期未标明", "Term not stated"), false));
     const stock = {
       out: t("缺货", "Out of stock"), low: t("库存紧张", "Low stock"),
       normal: t("库存正常", "In stock"), sufficient: t("库存充足", "Well stocked"),
@@ -271,8 +283,29 @@
     shown.forEach((item) => wrap.appendChild(buildProductCard(item)));
     bubble.appendChild(wrap);
     const count = Number(total);
-    if (apiUrl && (!Number.isFinite(count) || count > shown.length)) {
+    if (items.length > shown.length) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "ai-action ai-retry";
+      const remainder = items.slice(shown.length);
+      more.textContent = t(`再显示 ${remainder.length} 条报价 →`, `Show ${remainder.length} more offers →`);
+      more.addEventListener("click", () => {
+        const cards = remainder.map(buildProductCard);
+        wrap.append(...cards);
+        cards.find(card => card.hasAttribute("href"))?.focus();
+        more.remove();
+        scrollToBottom();
+      });
+      bubble.appendChild(more);
+    }
+    if (apiUrl && (!Number.isFinite(count) || count > items.length)) {
       addActionLink(bubble, apiUrl, Number.isFinite(count) ? count : undefined);
+    } else if (!apiUrl && Number.isFinite(count) && count > items.length) {
+      const note = document.createElement("p");
+      note.className = "ai-products-empty";
+      note.textContent = t(`返回前 ${items.length} / ${count} 组；可以加上具体规格或价格范围缩小结果。`,
+        `Showing the first ${items.length} of ${count} results. Add a specification or budget to narrow the search.`);
+      bubble.appendChild(note);
     }
     scrollToBottom();
   }

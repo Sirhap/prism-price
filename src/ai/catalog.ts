@@ -20,6 +20,23 @@ type StockFilter = (typeof STOCK_FILTERS)[number];
 const SYNCED = "NULLIF(MAX(COALESCE(o.last_observed_at,''), COALESCE(s.last_full_sync_at,'')), '')";
 export const AVAILABLE_SQL = "(o.stock_count > 0 OR (o.stock_count IS NULL AND o.stock_status IN ('reported_sufficient','normal','low')))";
 const PAGE_SIZE = 10;
+const REGION_CODES = new Set(["us", "jp", "hk", "tw", "uk", "tr", "ph"]);
+/** Exact synonyms for one term; distinct required terms are still intersected. */
+const TERMS: Readonly<Record<string, readonly string[]>> = {
+  "gpt-4o": ["gpt-4o", "gpt4o", "gpt 4o"],
+  "gpt-4": ["gpt-4", "gpt4", "gpt 4"],
+  "gpt-5": ["gpt-5", "gpt5", "gpt 5"],
+  supergrok: ["supergrok", "super grok", "超级grok", "超级 grok"],
+  netflix: ["netflix", "奈飞", "网飞"],
+  gmail: ["gmail", "谷歌邮箱"],
+  office365: ["office365", "office 365", "microsoft 365", "microsoft365", "微软365"],
+  "独享": ["独享", "独立账号", "独立帐号", "dedicated account"],
+  "拼车": ["拼车", "车位", "共享账号", "共享帐号", "合租"],
+  "学生认证": ["学生认证", "学生验证", "student verification"],
+};
+export function hasCatalogTermAlternatives(q: string): boolean {
+  return searchTerms(q).some(term => Object.hasOwn(TERMS, term));
+}
 
 interface OfferQuery {
   filters: AppliedProductFilters;
@@ -27,6 +44,8 @@ interface OfferQuery {
   stock: StockFilter;
   shopId: string;
   shopName: string;
+  region: string;
+  readyAccountOnly: boolean;
   min: number | null;
   max: number | null;
   hours?: number;
@@ -51,7 +70,7 @@ function bound(value: unknown): number | null {
 /** 拒绝无效筛选，避免把未知条件静默解释成全站查询。 */
 function parseQuery(args: Record<string, unknown>): OfferQuery {
   const allowed = ["q", "group", "type", "plan", "duration", "price", "sort", "group_by", "stock", "page",
-    "shop_id", "shop_name", "synced_within_hours", "min_price", "max_price", "hide_recent_out_of_stock"];
+    "shop_id", "shop_name", "region", "ready_account_only", "synced_within_hours", "min_price", "max_price", "hide_recent_out_of_stock"];
   if (Object.keys(args).some(key => !allowed.includes(key))) throw new CatalogInputError("存在不支持的查询字段，请按工具定义重试");
   const grouping = textArg(args.group_by) || "product";
   if (!Object.hasOwn(BUCKETS, grouping)) throw new CatalogInputError("不支持该分组方式");
@@ -86,8 +105,14 @@ function parseQuery(args: Record<string, unknown>): OfferQuery {
   const max = bound(args.max_price);
   if (min !== null && max !== null && min > max) throw new CatalogInputError("最低价不能高于最高价");
   if ((min !== null || max !== null) && filters.price !== "all") throw new CatalogInputError("精确价格与价格分档请只选一种");
+  const region = textArg(args.region);
+  if (region && !REGION_CODES.has(region)) throw new CatalogInputError("商品地区无效");
+  if (args.ready_account_only !== undefined && (typeof args.ready_account_only !== "boolean" ||
+      (args.ready_account_only && filters.type !== "ready"))) {
+    throw new CatalogInputError("仅查成品账号须选成品账号交付类型");
+  }
   return {
-    filters, grouping: grouping as Grouping, stock: stock as StockFilter, page, hours, min, max,
+    region, readyAccountOnly: args.ready_account_only === true, filters, grouping: grouping as Grouping, stock: stock as StockFilter, page, hours, min, max,
     shopId: textArg(args.shop_id), shopName: textArg(args.shop_name),
   };
 }
@@ -123,7 +148,7 @@ interface ResultRow {
  */
 export async function queryOffers(db: D1Database, args: Record<string, unknown>, now = Date.now()) {
   const query = parseQuery(args);
-  const { filters, grouping, stock, shopId, shopName, min, max, hours, page } = query;
+  const { filters, grouping, stock, shopId, shopName, region, readyAccountOnly, min, max, hours, page } = query;
   const where = ["s.last_closed_at IS NULL"];
   const values: Array<string | number> = [];
   function add(sql: string, ...params: Array<string | number>) {
@@ -132,8 +157,18 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
   }
   if (shopId) add("o.shop_id = ?", shopId);
   if (shopName) add("s.shop_name = ? COLLATE NOCASE", shopName);
+  if (region) add("o.attr_region = ?", region);
   if (filters.group !== "all") add("o.brand_group = ?", filters.group);
   if (filters.type !== "all") add(`(${TYPE_SQL_EXPR}) = ?`, filters.type);
+  if (readyAccountOnly) {
+    // The ready ETL bucket also contains seats. Exclude explicit sharing,
+    // but do not equate the absence of a sharing label with exclusivity.
+    const title = ["不拼车", "非拼车", "不共享", "非共享", "非合租", "non-shared", "not shared"].reduce(
+      (expr, phrase) => `REPLACE(${expr}, '${phrase}', '')`, "LOWER(o.raw_name || ' ' || o.clean_name)",
+    );
+    const sharedLabels = ["拼车", "车位", "合租", "共享", "共用", "席位", "shared account", "shared seat"];
+    add("NOT (" + sharedLabels.map(() => `INSTR(${title}, ?) > 0`).join(" OR ") + ")", ...sharedLabels);
+  }
   if (filters.plan !== "all") add(`(${PLAN_SQL_EXPR}) = ?`, filters.plan);
   if (filters.duration !== "all") add("o.attr_duration = ?", filters.duration);
   if (min !== null) add("o.price >= ?", min);
@@ -141,7 +176,16 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
   const band = buildPriceRangeFilter(filters.price, "o.price");
   if (band.clause) add(band.clause, ...band.params);
   for (const term of searchTerms(filters.q)) {
-    add("INSTR(LOWER(o.clean_name || ' ' || o.raw_name || ' ' || o.shop_category || ' ' || s.shop_name), ?) > 0", term);
+    const alternatives = Object.hasOwn(TERMS, term) ? TERMS[term] : [term];
+    const field = "LOWER(o.clean_name || ' ' || o.raw_name || ' ' || o.shop_category || ' ' || s.shop_name)";
+    if (["gpt-4", "gpt-4o", "gpt-5"].includes(term)) {
+      // Exact model suffix: gpt-4o is not gpt-4, but “GPT4月卡” is.
+      const match = `INSTR(${field}, ?)`;
+      const pattern = `(${match} > 0 AND SUBSTR(${field}, ${match} + ?, 1) NOT GLOB '[a-z0-9]')`;
+      add("(" + alternatives.map(() => pattern).join(" OR ") + ")", ...alternatives.flatMap(alt => [alt, alt, alt.length]));
+    } else {
+      add("(" + alternatives.map(() => `INSTR(${field}, ?) > 0`).join(" OR ") + ")", ...alternatives);
+    }
   }
   const cutoff = (n: number) => new Date(now - n * 3600000).toISOString();
   if (hours) add(`${SYNCED} >= ?`, cutoff(hours));
@@ -189,9 +233,10 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
     shopCount: row.shop_count, productCount: row.product_count, offerCount: row.offer_count,
     stockStatus: observedStockBand(row.stock_count, row.stock_status), lastSyncedAt: row.synced_at, latestGroupSync: row.newest,
   }));
-  const items = rows.slice(0, 4).map(row => ({
+  const items = rows.map(row => ({
     name: row.name, group: row.group, minPrice: row.minPrice, shopCount: row.shopCount, grouping,
     shopName: row.shopName, shopUrl: row.shopUrl, itemUrl: row.itemUrl, stockStatus: row.stockStatus,
+    type: row.type, plan: row.plan, duration: row.duration, warranty: row.warranty,
     lastSyncedAt: row.lastSyncedAt,
   }));
   const content = JSON.stringify({

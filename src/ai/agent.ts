@@ -33,6 +33,10 @@ export interface AgentProductPreview {
   itemUrl?: string;
   shopUrl?: string;
   stockStatus?: string;
+  type?: string;
+  plan?: string;
+  duration?: string;
+  warranty?: string;
   lastSyncedAt?: string | null;
 }
 
@@ -114,6 +118,7 @@ const TOOL_DEFINITIONS: LlmToolDefinition[] = [
           group_by: { type: "string", enum: GROUPINGS, description: "默认 product 同款，shop 按店比价，offer 逐条，overall 汇总所有符合条件的报价" },
           shop_id: { type: "string", description: "限定一家店，优先用 search_shops 返回的 id" },
           shop_name: { type: "string", description: "完整店名，精确匹配" },
+          region: { type: "string", enum: ["us", "jp", "hk", "tw", "uk", "tr", "ph"], description: "商品已标注地区，非访问者所在地" },
           min_price: { type: "number", minimum: 0, description: "最低单价，含边界" },
           max_price: { type: "number", minimum: 0, description: "最高单价，含边界" },
           stock: { type: "string", enum: STOCK_FILTERS, description: "recent 默认隐藏近24小时缺货，available 明确有货，unknown 未知，out 缺货，any 全部。排除已观察到关闭的店铺" },
