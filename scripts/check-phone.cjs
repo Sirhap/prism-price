@@ -53,6 +53,7 @@ async function verify(page, url) {
   const firstTab = await page.locator(".ph-nav button").first().boundingBox();
   assert(petBox.x + petBox.width <= firstTab.x, "宠物遮挡底部导航");
   await tap(".ph-menu");
+  await shot("menu");
   await action("pet");
   assert(await pet.isHidden());
   await tap(".ph-menu");
@@ -82,7 +83,14 @@ async function verify(page, url) {
 
   await tap("[data-fav-product]");
   await tap("[data-compare-product]");
-  await action("compare");
+  await action("tools");
+  await page.locator(".ph-tools").waitFor();
+  const outbound = page.locator('.ph-tools a[href$="/go/open-store"]');
+  assert.equal(await outbound.getAttribute("target"), "_blank");
+  assert.match(await outbound.getAttribute("rel"), /noopener/);
+  await shot("tools");
+  await action("product");
+  await action("library");
   assert.equal(await page.innerText("#wbCompareCount"), "1");
   assert.equal(await page.innerText("#wbFavCount"), "1");
   await tap(".modal-close[data-close-workbench]");

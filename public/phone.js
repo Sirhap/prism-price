@@ -13,6 +13,16 @@
     home: "M3 11l9-8 9 8v9h-6v-6H9v6H3Z",
     shop: "M4 11v10h16V11M4 4h16l2 5a3.3 3.3 0 0 1-6.6 0 3.4 3.4 0 0 1-6.8 0A3.3 3.3 0 0 1 2 9ZM9 21v-6h6",
     compare: "M12 3v18M4 6h16M5 6l-4 9a5 4 0 0 0 8 0L5 6M19 6l-4 9a5 4 0 0 0 8 0L19 6M8 21h8",
+    tools: "M3 4h7v7H3zM14 14h7v7h-7zM3 15h7v6H3zM17 2v8M13 6h8",
+    pet: "M6 14q6-11 12 0c5 7-2 8-6 6-4 2-11 1-6-6ZM4 6a1.5 2 0 1 0 .1 0M9 2a1.5 2 0 1 0 .1 0M15 2a1.5 2 0 1 0 .1 0M20 6a1.5 2 0 1 0 .1 0",
+    theme: "M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z",
+    language: "M2 6h12M8 3v3M5 9q2 5 7 7M12 6Q10 14 3 18M13 21l4-11 5 11M15 17h5",
+    share: "M9 8H5v13h14V8h-4M12 14V2M7 7l5-5 5 5",
+    add: "M14 3H4v18h16V10M13 4h8m-4-3v7M8 12h7m-7 4h5",
+    promote: "M3 9h5l11-5v16L8 15H3ZM6 15l2 6h3l-2-6M22 10v4",
+    external: "M6 18 18 6M7 6h11v11",
+    book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+    grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
     close: "M5 5l14 14M19 5 5 19",
   };
   const icon = (key, width = 20) =>
@@ -33,6 +43,7 @@
     </header>
     <div class="ph-sort"></div>
     <div class="ph-feed"></div>
+    <section class="ph-tools" hidden></section>
     <nav class="ph-nav"></nav>
     <dialog class="ph-sheet" aria-labelledby="phTitle">
       <header><h2 id="phTitle"></h2><button data-action="close">${icon("close", 23)}</button></header>
@@ -53,6 +64,8 @@
   const desktop = document.querySelector("main.layout");
   const search = document.querySelector("#searchForm");
   const nav = find("nav");
+  const tools = find(".ph-tools");
+  let previousScroll = 0;
   const order = find(".ph-order select");
   const locations = new Map();
   let offerKey = null;
@@ -201,10 +214,17 @@
         : state.group !== "all" || [state.type, state.plan, state.duration, state.price].some(v => v !== "all") || hasCustomPriceFilter()];
     updateButtons(find(".ph-sort"), ["default", "sort", "stock", "filters"].map((key, i) =>
       `<button data-action="${key}" aria-pressed="${!!active[i]}">${i === 3 ? icon("filter", 16) : ""}${labels[i]}${i === 1 && !stores ? icon("sort", 14) : ""}</button>`).join(""));
-    updateButtons(nav, ["product", "shop", "compare", "favorites"].map((key, i) =>
-      `<button data-action="${key}" ${state.mode === key ? 'aria-current="page"' : ""}>${icon(["home", "shop", "compare", "star"][i], 23)}
-        ${[L("比价", "Prices"), L("店铺", "Stores"), L("对比", "Compare"), L("收藏", "Saved")][i]}
-        ${i === 2 && state.compareItems.length ? `<em>${state.compareItems.length}</em>` : ""}</button>`).join(""));
+    const current = tools.hidden ? state.mode : "tools";
+    const tabs = [
+      ["product", "home", L("比价", "Prices")],
+      ["shop", "shop", L("店铺", "Stores")],
+      ["tools", "tools", L("工具", "Tools")],
+      ["library", "star", L("收藏对比", "Saved")],
+    ];
+    updateButtons(nav, tabs.map(([key, glyph, label]) =>
+      `<button data-action="${key}" ${current === key ? 'aria-current="page"' : ""}>${icon(glyph, 23)}${label}
+        ${key === "library" && state.compareItems.length ? `<em>${state.compareItems.length}</em>` : ""}</button>`).join(""));
+    if (!tools.hidden) renderTools();
     const total = stores ? state.shopTotal : state.productsData?.total;
     find('[data-action="done"]').textContent = busy ? L("查询中…", "Loading…") : L(`查看结果（${total ?? 0}）`, `Results (${total ?? 0})`);
   }
@@ -213,20 +233,74 @@
     window.scrollTo({ top: find(".ph-header").offsetHeight, behavior: "instant" });
   }
 
+  const symbol = key => `<span class="ph-symbol ph-${key}-symbol">${icon(key, 21)}</span>`;
+
   function menu() {
     showSheet("menu", L("更多操作", "More actions"));
-    const entries = [
-      ["#shareFiltersBtn", L("分享当前筛选", "Share search")],
-      ["#themeToggleBtn", L("切换深浅色", "Toggle theme")],
-      ["#langToggleBtn", L("English", "中文")],
-      ["#submitShopBtn", L("添加收录店铺", "Submit store")],
-      [".sponsor-nav", L("赞助推广", "Sponsorship")],
-      [".masthead-cta", L("我想开店", "Open a store")],
+    const dark = document.documentElement.dataset.theme === "dark";
+    const pet = !document.querySelector("#kunPet").hidden;
+    const shortcuts = [
+      ["share", "#shareFiltersBtn", L("分享筛选", "Share")],
+      ["theme", "#themeToggleBtn", dark ? L("浅色模式", "Light") : L("深色模式", "Dark")],
+      ["language", "#langToggleBtn", L("English", "中文")],
     ];
-    const petLabel = document.querySelector("#kunPet").hidden
-      ? L("唤回电子宠物", "Show pet") : L("收起电子宠物", "Hide pet");
-    content.innerHTML = `<button data-action="pet">${petLabel}${icon("next", 16)}</button>` + entries.filter(([selector]) => !document.querySelector(selector).hidden)
-      .map(([selector, label]) => `<button data-trigger="${selector}">${label}${icon("next", 16)}</button>`).join("");
+    const services = [
+      ["add", "#submitShopBtn", L("收录店铺", "Submit store"), L("提交店铺网址，加入比价目录", "Add a store to the catalog")],
+      ["promote", ".sponsor-nav", L("赞助推广", "Sponsorship"), L("申请展示或管理已有推广", "Submit or manage promotions")],
+      ["shop", ".masthead-cta", L("我想开店", "Open a store"), L("注册店铺、找货源、获取对接码", "Registration and supplier guide")],
+    ];
+    content.innerHTML = `
+      <div class="ph-shortcuts">${shortcuts.map(([glyph, selector, label]) =>
+        `<button data-trigger="${selector}">${symbol(glyph)}${label}</button>`).join("")}</div>
+      <button class="ph-row" data-action="pet" role="switch" aria-checked="${pet}">
+        ${symbol("pet")}<strong>${L("电子宠物", "Pet")}</strong><span class="ph-switch"></span>
+      </button>
+      <h3>${L("商家服务", "Merchant services")}</h3>
+      <div class="ph-group">${services.filter(([, selector]) => !document.querySelector(selector).hidden)
+        .map(([glyph, selector, label, note]) => `<button class="ph-row" data-trigger="${selector}">
+          ${symbol(glyph)}<span><strong>${label}</strong><small>${note}</small></span>${icon("next", 17)}
+        </button>`).join("")}</div>`;
+  }
+
+  /** 工具入口按配置顺序展示。外站只允许 HTTPS，不转发搜索词或用户数据。 */
+  function renderTools() {
+    const groups = [
+      [L("比价助手", "Price research"), [
+        ["grid", L("品牌目录", "Brands"), L("按品牌浏览订阅与套餐", "Browse subscriptions by brand"), "/catalog/brands/"],
+        ["book", L("比价指南", "Price guide"), L("了解报价、库存与筛选规则", "How prices and filters work"), "/guide/"],
+      ]],
+      [L("店铺与货源", "Stores and suppliers"), [
+        ["shop", L("店铺目录", "Store directory"), L("浏览已收录的店铺", "Explore listed stores"), "/catalog/shops/"],
+        ["tools", L("店铺对接码", "Supplier codes"), L("查找可对接的货源", "Find suppliers with integration codes"), "/catalog/integration-codes/"],
+        ["add", L("联动小铺开店", "Open a store"), L("前往外部网站注册", "Register on an external site"), "/go/open-store"],
+      ]],
+    ];
+    const sections = groups.map(([heading, items]) => {
+      const links = items.map(([glyph, title, note, path]) => {
+        const url = new URL(path, location.origin);
+        const external = url.origin !== location.origin || path === "/go/open-store";
+        if (url.origin !== location.origin && url.protocol !== "https:") return "";
+        return `<a class="ph-row" href="${escapeHtml(url.href)}" ${external ? 'target="_blank" rel="noopener noreferrer"' : ""}>
+          ${symbol(glyph)}<span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(note)}</small></span>
+          ${external ? `<b>${L("外站", "External")}</b>` : ""}${icon(external ? "external" : "next", 17)}
+        </a>`;
+      }).join("");
+      return `<h3>${heading}</h3><div class="ph-group">${links}</div>`;
+    }).join("");
+    updateButtons(tools, `<h1>${L("工具箱", "Tools")}</h1>
+      <button class="ph-feature" data-action="ai">${icon("ai", 32)}
+        <span><strong>${L("AI 帮找", "Ask AI")}</strong><small>${L("说出预算和需求，查找合适的报价", "Find offers within your budget")}</small></span>
+        ${icon("next", 20)}</button>${sections}`);
+  }
+
+  function toggleTools(show) {
+    const currentlyOpen = !tools.hidden;
+    if (show === currentlyOpen) return;
+    if (show) previousScroll = window.scrollY;
+    tools.hidden = !show;
+    for (const node of root.querySelectorAll(".ph-header, .ph-sort, .ph-feed")) node.hidden = show;
+    sync();
+    window.scrollTo({ top: show ? 0 : previousScroll, behavior: "instant" });
   }
 
   order.addEventListener("change", () => changeSort(order.value));
@@ -259,10 +333,15 @@
       dialog.close();
       if (action === "done") showResults();
     } else if (action === "shop" || action === "product") {
+      const restoring = !tools.hidden && action === state.mode;
+      toggleTools(false);
+      if (restoring) return;
       if (action !== state.mode) document.querySelector("#" + action + "Tab").click();
       window.scrollTo(0, 0);
-    } else if (action === "compare" || action === "favorites") {
-      openWorkbenchModal(action);
+    } else if (action === "tools") {
+      toggleTools(true);
+    } else if (action === "library") {
+      openWorkbenchModal(state.compareItems.length ? "compare" : "favorites");
     } else if (action === "sort" || action === "default") {
       // 店铺接口固定按推荐排名返回，快捷操作仅改变收录商品和对接码条件。
       if (!stores) changeSort(action === "default" ? "relevance" : "price-asc");
@@ -349,6 +428,7 @@
   }
 
   function unmount() {
+    toggleTools(false);
     if (dialog.open) dialog.close();
     window.prismPhone = null;
     for (const [node, slot] of locations) slot.replaceWith(node);
