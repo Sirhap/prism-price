@@ -34,6 +34,19 @@ const TERMS: Readonly<Record<string, readonly string[]>> = {
   "拼车": ["拼车", "车位", "共享账号", "共享帐号", "合租"],
   "学生认证": ["学生认证", "学生验证", "student verification"],
 };
+/** The existing ready/plus labels cannot distinguish a qualified account from an active entitlement. */
+const PLUS_NOT_READY = [
+  "资格号", "资格账号", "资格帐号", "资格邮箱", "试用资格", "开通资格", "订阅资格",
+  "试用号", "试用账号", "试用帐号", "仅试用", "仅供试用",
+  "不是成品", "非成品", "并非成品", "没有开通plus", "未开通plus", "plus未开通", "未订阅plus", "未激活plus",
+  "成品号未开通", "账号未开通", "未开通账号", "plus待开通", "待开通plus",
+  "不含plus", "不带plus", "noactivesubscription", "notactivated",
+] as const;
+const PLUS_READY_TITLE = [
+  " ", "　", "（", "）", "(", ")", "【", "】", "「", "」",
+  "不是资格号", "非资格号", "不是资格账号", "非资格账号", "不是试用号", "非试用号", "不是试用账号", "非试用账号",
+].reduce((sql, token) => `REPLACE(${sql}, '${token}', '')`, "LOWER(o.raw_name || ' ' || o.clean_name)");
+
 export function hasCatalogTermAlternatives(q: string): boolean {
   return searchTerms(q).some(term => Object.hasOwn(TERMS, term));
 }
@@ -170,6 +183,11 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
     add("NOT (" + sharedLabels.map(() => `INSTR(${title}, ?) > 0`).join(" OR ") + ")", ...sharedLabels);
   }
   if (filters.plan !== "all") add(`(${PLAN_SQL_EXPR}) = ?`, filters.plan);
+  // Do not affect generic browsing or products intentionally sold as trial/qualification.
+  if (readyAccountOnly && filters.group === "ChatGPT" && filters.plan === "plus") {
+    add(`NOT EXISTS (SELECT 1 FROM json_each(?) AS label WHERE INSTR(${PLUS_READY_TITLE}, label.value) > 0)`,
+      JSON.stringify(PLUS_NOT_READY));
+  }
   if (filters.duration !== "all") add("o.attr_duration = ?", filters.duration);
   if (min !== null) add("o.price >= ?", min);
   if (max !== null) add("o.price <= ?", max);

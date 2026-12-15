@@ -2,6 +2,7 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { classifyIntent, exactBudget } from "../src/ai/intent";
+import { queryOffers } from "../src/ai/catalog";
 import { handleAiRequest, type AiAssistantPayload } from "../src/routes/ai";
 
 const runtime = { ...env, DB: env.DB, AI_API_BASE: "https://mock.invalid/v1", AI_API_KEY: "test-only", AI_MODEL: "mock" };
@@ -19,6 +20,14 @@ const targets = [
   ["code-year", "浮云卡网", "Claude Code Max 独享", "Claude", "ready", "", "year", "us", 9, 3],
   ["claude-pro", "梧桐俱乐部", "Claude Pro 拼车", "Claude", "ready", "pro", "month", "us", 8, 10],
   ["relay", "梧桐俱乐部", "Claude API 中转 余额充值", "中转", "api", "", "", "", 19, 8],
+  // Redacted title shapes from the real-browser failure. Stored type/plan were ready/plus.
+  ["plus-free-eligibility", "梧桐俱乐部", "Plus零元试用资格号（不是成品Plus！！！）", "ChatGPT", "ready", "plus", "", "", 0.5, 4],
+  ["plus-random-eligibility", "浮云卡网", "Plus半价域名资格账号，试用1-3个月随机（不是 成 品 Plus）", "ChatGPT", "ready", "plus", "", "", 0.98, 4],
+  ["plus-promo-eligibility", "梧桐俱乐部", "一个月 Plus 半价资格号", "ChatGPT", "ready", "plus", "month", "", 1.58, 4],
+  ["plus-explicit-not-ready", "梧桐俱乐部", "GPT Plus 折扣月卡（并非 成品 Plus）", "ChatGPT", "ready", "plus", "month", "", 1.59, 4],
+  ["plus-not-activated", "梧桐俱乐部", "GPT Plus 折扣月卡（未 开通 Plus）", "ChatGPT", "ready", "plus", "month", "", 1.6, 4],
+  ["plus-trial-only", "梧桐俱乐部", "GPT Plus 试用账号", "ChatGPT", "ready", "plus", "month", "", 1.7, 4],
+  ["plus-paid-discount", "梧桐俱乐部", "GPT Plus 半价优惠 成品号 已开通 正式月卡（非资格号）", "ChatGPT", "ready", "plus", "month", "", 15, 4],
   ["gpt-plus-shared", "梧桐俱乐部", "GPT Plus 共享席位 拼车月卡", "ChatGPT", "ready", "plus", "month", "", 2, 4],
   ["gpt-plus-code", "梧桐俱乐部", "GPT Plus CDK 充值月卡", "ChatGPT", "cdk", "plus", "month", "", 3, 4],
   ["gpt-plus-api", "梧桐俱乐部", "GPT Plus API 中转", "ChatGPT", "api", "plus", "", "", 4, 4],
@@ -44,6 +53,9 @@ beforeAll(async () => {
     `INSERT INTO offers(id,shop_id,group_key,raw_name,clean_name,brand_group,attr_type,attr_plan,attr_duration,attr_region,
       price,stock_count,stock_status,item_url,last_observed_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(id, shop, id, title, title, group, type, plan, duration, region, money, stock, "sufficient", `https://example.test/p/${id}`, now, now)));
+  // A normalized product label may have stripped the negative seller wording.
+  await env.DB.prepare("UPDATE offers SET clean_name=? WHERE id=?")
+    .bind("GPT Plus 成品号 折扣月卡", "plus-explicit-not-ready").run();
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -74,12 +86,25 @@ describe("真实报价词与规格回归", () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("must not call model"));
     const p = await request(text, true);
     expect(p.items?.map(({ itemUrl, minPrice, duration }) => [itemUrl?.split("/").at(-1), minPrice, duration])).toEqual([
-      ["gpt-plus-week", 12, "week"], ["gpt-plus-month", 23, "month"], ["gpt-plus-unmarked", 26, ""],
+      ["gpt-plus-week", 12, "week"], ["plus-paid-discount", 15, "month"],
+      ["gpt-plus-month", 23, "month"], ["gpt-plus-unmarked", 26, ""],
     ]);
     expect(p.message).toContain("周期不同");
     expect(p.items?.[1].name).not.toContain("独享");
     expect(p.items?.[2].name).not.toContain("独享");
+    expect(p.items?.[3].name).not.toContain("独享");
+    expect(p.message).toContain("资格号");
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("资格号屏蔽只影响明确查 Plus 成品号，不会移除整类目录或折扣成品", async () => {
+    const common = { group: "ChatGPT", plan: "plus", type: "ready", sort: "price-asc" };
+    const broad = await queryOffers(env.DB, common);
+    expect(broad.items[0].minPrice).toBe(0.5);
+    const exact = await queryOffers(env.DB, { ...common, ready_account_only: true });
+    expect(exact.items.map(item => item.minPrice)).toEqual([12, 15, 23, 26]);
+    expect(exact.items[1].name).toContain("半价优惠");
+    expect(exact.items[1].name).toContain("已开通");
   });
 
   it("明确约束不调用模型或悄悄放宽，结果包含可核对的规格和价格", async () => {

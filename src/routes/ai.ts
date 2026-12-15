@@ -295,7 +295,9 @@ async function buildPayload(
         region ? `地区 ${region.toUpperCase()}` : "",
       ].filter(Boolean).join(" · ");
       const notes = [
-        readyAccountOnly ? "已排除明确标注的共享、席位和拼车，未标注的不代表独享。" : "",
+        readyAccountOnly && filters.group === "ChatGPT" && filters.plan === "plus"
+          ? "已排除明确标注的资格号、试用号、未开通账号，以及共享、席位和拼车；未标注的不代表独享。"
+          : readyAccountOnly ? "已排除明确标注的共享、席位和拼车，未标注的不代表独享。" : "",
         filters.sort === "price-asc" && filters.duration === "all" &&
           new Set(items.map(item => item.duration)).size > 1 ? "按人民币标价排序，周期不同，价格不宜直接比较。" : "",
       ].filter(Boolean).join("");
