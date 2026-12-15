@@ -39,6 +39,17 @@ async function verify(page, url) {
   await page.locator("#productList .ph-card").first().waitFor();
   await checkLayout(page, 390, 844);
   await shot("home");
+  const pet = page.locator("#kunPet");
+  await pet.waitFor();
+  const petBox = await pet.boundingBox();
+  const firstTab = await page.locator(".ph-nav button").first().boundingBox();
+  assert(petBox.x + petBox.width <= firstTab.x, "宠物遮挡底部导航");
+  await tap(".ph-menu");
+  await action("pet");
+  assert(await pet.isHidden());
+  await tap(".ph-menu");
+  await action("pet");
+  assert(await pet.isVisible());
   await tap('[data-brand-key="all"]');
   const logos = await page.locator("#brandRail .brand-logo").evaluateAll(async images => {
     await Promise.all(images.map(image => image.decode()));
@@ -50,6 +61,7 @@ async function verify(page, url) {
   await action("close");
   await tap(".ph-bottom .ph-quote");
   await page.locator(".ph-offer").first().waitFor();
+  assert(await pet.isHidden(), "报价抽屉打开时宠物应避让");
   await shot("offers");
   for (const [width, height] of [[320, 640], [375, 812], [430, 932], [844, 390], [390, 844]]) {
     await checkLayout(page, width, height);

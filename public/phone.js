@@ -233,7 +233,9 @@
       [".sponsor-nav", L("赞助推广", "Sponsorship")],
       [".masthead-cta", L("我想开店", "Open a store")],
     ];
-    content.innerHTML = entries.filter(([selector]) => !document.querySelector(selector).hidden)
+    const petLabel = document.querySelector("#kunPet").hidden
+      ? L("唤回电子宠物", "Show pet") : L("收起电子宠物", "Hide pet");
+    content.innerHTML = `<button data-action="pet">${petLabel}${icon("next", 16)}</button>` + entries.filter(([selector]) => !document.querySelector(selector).hidden)
       .map(([selector, label]) => `<button data-trigger="${selector}">${label}${icon("next", 16)}</button>`).join("");
   }
 
@@ -289,6 +291,9 @@
     } else if (action === "ai") {
       event.stopPropagation();
       document.querySelector("#aiAssistantToggle").click();
+    } else if (action === "pet") {
+      dialog.close();
+      document.dispatchEvent(new Event("kun-toggle"));
     } else if (action === "menu") {
       menu();
     } else if (action === "more") {

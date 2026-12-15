@@ -1076,6 +1076,7 @@ function toggleProductFavorite(productId) {
     showToast(L("已收藏该商品", "Item saved"));
   }
   saveFavoritesToStorage();
+  if (isProductFavorited(productId)) document.dispatchEvent(new Event("kun-favorite"));
   renderWorkbenchIndicators();
   renderProductGroup(productId);
   if (!els.workbenchModal.hidden) renderWorkbenchBody();
@@ -1103,6 +1104,7 @@ function toggleShopFavorite(shopObj) {
   }
   saveFavoritesToStorage();
   syncShopFavorite(shopObj.id, isShopFavorited(shopObj.id));
+  if (isShopFavorited(shopObj.id)) document.dispatchEvent(new Event("kun-favorite"));
   renderWorkbenchIndicators();
   if (state.mode === "shop") renderShops();
   if (!els.workbenchModal.hidden) renderWorkbenchBody();

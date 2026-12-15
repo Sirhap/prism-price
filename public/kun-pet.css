@@ -125,3 +125,21 @@
 @media (max-width: 640px) {
   body:has(.kun-pet:not([hidden])) .layout { padding-bottom: 116px; }
 }
+
+.kun-sponsor { overflow-wrap: anywhere; }
+.kun-sponsor b {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+.kun-sponsor b + span { unicode-bidi: isolate; }
+.kun-sponsor > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}

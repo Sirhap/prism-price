@@ -92,6 +92,24 @@
 
   let ads = [];
   let stripIndex = 0;
+  let listFresh = false;
+  const petSponsor = document.querySelector(".kun-sponsor");
+
+  // 气泡只复用当前有效轮播，不引入额外广告请求、点击或曝光。
+  function currentPetTitle() {
+    const ad = carouselAds()[stripIndex];
+    return listFresh && ad?.expiresAt > Date.now() ? ad.title?.trim() || "" : "";
+  }
+
+  document.addEventListener("kun-sponsor", () => {
+    const title = currentPetTitle();
+    if (!title || !petSponsor) return;
+    petSponsor.querySelector("b").textContent = strip.querySelector(".sponsor-strip-tag").textContent;
+    petSponsor.querySelector("b + span").textContent = title;
+    petSponsor.hidden = false;
+    // 给标题留足阅读时间，手动切换和过期清理仍立即生效。
+    scheduleStripRotation();
+  });
   let expiryTimer;
   let stripTimer;
   let stripHovered = false;
@@ -163,6 +181,9 @@
     if (!strip) return;
     const slides = carouselAds();
     const ad = slides[stripIndex];
+    if (petSponsor && !petSponsor.hidden && petSponsor.querySelector("b + span").textContent !== currentPetTitle()) {
+      petSponsor.hidden = true;
+    }
     if (!ad) {
       strip.hidden = true;
       stripTitle.textContent = '';
@@ -238,6 +259,7 @@
       if (!response.ok) throw new Error('Unable to load ads');
       const data = await response.json();
       if (version !== requestVersion) return;
+      listFresh = true;
       enabled = data.enabled === true;
       for (const entry of entries) entry.hidden = !enabled;
       if (!enabled && dialog.open) dialog.close();
@@ -247,6 +269,7 @@
       render();
     } catch (error) {
       if (version !== requestVersion) return;
+      listFresh = false;
       console.warn('sponsor_list_unavailable', error);
       render();
     }
@@ -413,8 +436,9 @@
       if (ad && stripLink.hasAttribute('href')) track(ad.id, 'click');
     });
     for (const step of stripSteps) step.addEventListener('click', () => {
-      if (ads.length < 2) return;
-      stripIndex = (stripIndex + Number(step.dataset.sponsorStep) + ads.length) % ads.length;
+      const count = carouselAds().length;
+      if (count < 2) return;
+      stripIndex = (stripIndex + Number(step.dataset.sponsorStep) + count) % count;
       renderStrip();
       scheduleStripRotation();
     });

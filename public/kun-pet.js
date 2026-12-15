@@ -11,7 +11,10 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
   const footer = document.querySelector("#kunEggBtn");
   const dock = document.querySelector("#compareBar");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const storageKey = "ldxp_kun_hidden";
+  const sponsor = pet.querySelector(".kun-sponsor");
+  const mobile = matchMedia("(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)");
+  const storageKey = () => mobile.matches ? "ldxp_kun_phone_hidden" : "ldxp_kun_hidden";
+  let nextSponsor = performance.now() + 15000;
   let drag = null;
   let timer;
   let nextAction = 0;
@@ -30,7 +33,7 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
     ["dance", "这段练了两年半！", "2½ years of practice!"],
   ];
 
-  // 自动表演不弹气泡。首轮先展示两个招牌动作，之后穿插运球。
+  // 首轮先展示两个招牌动作，之后穿插运球。
   const routine = ["shoulder", "shot", "cross", "behind", "shoulder", "spin", "shot", "tempo"];
 
   function localize() {
@@ -50,6 +53,17 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
         schedule();
         return;
       }
+      if (pet.classList.contains("is-scrolling")) return schedule();
+      if (performance.now() >= nextSponsor) {
+        positionSpeech();
+        document.dispatchEvent(new Event("kun-sponsor"));
+        if (!sponsor.hidden) {
+          nextSponsor = performance.now() + 45000;
+          timer = setTimeout(rest, 4000);
+          return;
+        }
+        nextSponsor = performance.now() + 15000;
+      }
       perform(routine[nextAuto++ % routine.length], "", true);
     }, delay);
   }
@@ -62,6 +76,7 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
     delete pet.dataset.action;
     delete pet.dataset.auto;
     speech.textContent = "";
+    sponsor.hidden = true;
   }
 
   function rest() {
@@ -69,14 +84,19 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
     schedule();
   }
 
-  function perform(action, message = "", automatic = false) {
-    stop();
-    if (automatic) pet.dataset.auto = "";
-    const length = action === "shot" ? shotDuration : duration;
+  function positionSpeech() {
     const rect = pet.getBoundingClientRect();
     const onRight = rect.left + rect.width / 2 > innerWidth / 2;
     pet.classList.toggle("is-right", onRight);
     pet.classList.toggle("is-high", rect.top < 96);
+    return onRight;
+  }
+
+  function perform(action, message = "", automatic = false) {
+    stop();
+    if (automatic) pet.dataset.auto = "";
+    const length = action === "shot" ? shotDuration : duration;
+    const onRight = positionSpeech();
     pet.dataset.action = action;
     speech.textContent = message;
     if (action === "love" || action === "dance" || reducedMotion.matches) {
@@ -96,25 +116,38 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
   function setHidden(hidden) {
     pet.hidden = hidden;
     try {
-      if (hidden) localStorage.setItem(storageKey, "1");
-      else localStorage.removeItem(storageKey);
+      if (hidden) localStorage.setItem(storageKey(), "1");
+      else localStorage.removeItem(storageKey());
     } catch {
       // 隐私模式下仍允许本页收起和唤回。
     }
   }
 
-  // 小屏默认收起，页脚仍可主动唤回，且不改写桌面偏好。
-  const mobile = matchMedia("(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)");
   function restoreVisibility() {
-    pet.hidden = mobile.matches;
-    if (!mobile.matches) {
-      try {
-        pet.hidden = localStorage.getItem(storageKey) === "1";
-      } catch {
-        // 隐私模式下使用默认状态。
-      }
+    try {
+      pet.hidden = localStorage.getItem(storageKey()) === "1";
+    } catch {
+      pet.hidden = false;
     }
   }
+  document.addEventListener("kun-toggle", () => {
+    stop();
+    setHidden(!pet.hidden);
+    if (!pet.hidden) perform("cross");
+  });
+  document.addEventListener("kun-favorite", () => {
+    if (mobile.matches && !pet.hidden && !drag) perform("love", L("收藏好啦！", "Saved!"));
+  });
+
+  let scrollTimer;
+  window.addEventListener("scroll", () => {
+    if (!mobile.matches || drag || pet.hidden) return;
+    pet.classList.add("is-scrolling");
+    sponsor.hidden = true;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => pet.classList.remove("is-scrolling"), 450);
+  }, { passive: true });
+
   mobile.addEventListener("change", () => {
     restoreVisibility();
     rest();
@@ -156,17 +189,32 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
     const dy = event.clientY - drag.y;
     if (!moved && Math.hypot(dx, dy) < 6) return;
     moved = true;
+    if (mobile.matches) {
+      pet.classList.add("is-dragging");
+      pet.style.setProperty("--drag-x", drag.left + dx + "px");
+      return;
+    }
     pet.style.setProperty("--x", drag.left + dx + "px");
     pet.style.setProperty("--y", drag.bottom - dy + "px");
   });
   play.addEventListener("lostpointercapture", (event) => {
     if (event.pointerId !== drag?.id) return;
+    if (pet.classList.contains("is-dragging")) {
+      pet.classList.toggle("is-docked-right", pet.getBoundingClientRect().left + pet.offsetWidth / 2 > innerWidth / 2);
+      pet.classList.remove("is-dragging");
+    }
     drag = null;
     if (!pet.dataset.action) schedule();
   });
 
+  let lastTap = 0;
   play.addEventListener("click", (event) => {
     if (moved && event.detail) return;
+    if (mobile.matches && lastTap && performance.now() - lastTap < 350) {
+      lastTap = 0;
+      return perform("dance", L("一起跳！", "Dance!"));
+    }
+    lastTap = performance.now();
     const [move, zh, en] = actions[nextAction++ % actions.length];
     perform(move, L(zh, en));
   });

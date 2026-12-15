@@ -11,7 +11,31 @@ html:has(.ph-sheet[open]) { overflow: hidden; }
 .phone .ai-fab, .phone .quick-dock:not(:has(.ai-panel:not([hidden]))) { display: none; }
 .phone .quick-dock { height: 0; border: 0; padding: 0; }
 .phone .quick-dock .ai-panel { max-height: calc(var(--visible-height, 100dvh) - 18px); }
-.phone .kun-pet { --floor: calc(var(--ph-nav) + 6px); }
+/* 手机宠物停靠在导航边缘，始终给价格、收藏与比价按钮让位。 */
+.phone:has(#kunPet:not([hidden])) .ph-nav { padding-left: 62px; }
+.phone:has(#kunPet.is-docked-right:not([hidden])) .ph-nav { padding-left: 0; padding-right: 62px; }
+.phone .kun-pet {
+  --size: 44px;
+  bottom: calc(env(safe-area-inset-bottom) + 1px);
+  left: 10px;
+}
+.phone .kun-pet.is-docked-right { left: auto; right: 10px; }
+.phone .kun-pet.is-dragging { left: clamp(10px, var(--drag-x), 100% - 54px); right: auto; }
+.phone .kun-pet.is-scrolling { transform: translateX(-26px) scale(.75); pointer-events: none; opacity: .55; }
+.phone .kun-pet.is-scrolling.is-docked-right { transform: translateX(26px) scale(.75); }
+.phone .kun-pet.is-scrolling .kun-speech,
+.phone .kun-pet.is-dragging .kun-speech,
+.phone .kun-pet .kun-hide,
+body:has(dialog[open], .modal:not([hidden]), .ai-panel:not([hidden]), input:focus, textarea:focus, .guide-floating:not([hidden])) .kun-pet {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .phone .kun-pet { transition: transform .2s ease, opacity .2s ease; }
+}
+@media (max-height: 480px) {
+  .phone .kun-pet { --size: 36px; }
+}
+.phone .kun-speech { max-width: min(238px, 75vw); }
 
 .ph {
   min-height: 100dvh;
