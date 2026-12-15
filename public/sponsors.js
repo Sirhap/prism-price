@@ -26,7 +26,7 @@
   const imageField = document.querySelector('#sponsorImageField');
   const editSubmitted = document.querySelector('#sponsorEditSubmitted');
   const cancelEdit = document.querySelector('#sponsorCancelEdit');
-  const cardRequests = new WeakMap();
+  const cardImages = new Map();
   const maxImageSize = 5 * 1024 * 1024;
   const visitorKey = 'prism:sponsor-visitor';
   const seenImpressions = new Set();
@@ -126,43 +126,100 @@
     return slot?.querySelector('h3').textContent || '';
   };
 
+  function cardInView(card) {
+    const rect = card.getBoundingClientRect();
+    return !document.hidden && rect.width > 0 && rect.height > 0 &&
+      rect.top < innerHeight && rect.bottom > 0 && rect.left < innerWidth && rect.right > 0;
+  }
+
+  function queueCardImage(card, state) {
+    if (state.queued || state.started || !cardInView(card)) return;
+    state.queued = true;
+    const start = () => {
+      state.queued = false;
+      if (cardImages.get(card) !== state || !cardInView(card)) return;
+      state.started = true;
+      cardObserver?.unobserve(card);
+      const image = card.querySelector('img');
+      const nextImage = image.cloneNode(false);
+      nextImage.loading = 'eager'; // The detached image is already known to be on screen.
+      nextImage.fetchPriority = 'low';
+      nextImage.src = state.url;
+      nextImage.decode().then(() => {
+        if (cardImages.get(card) === state) image.replaceWith(nextImage);
+      }).catch(() => {
+        // Revoked/unavailable previews must never fall back to the larger (or now stale) original.
+        if (cardImages.get(card) === state) cardImages.delete(card);
+      });
+    };
+    if (state.preview) return start();
+    // For a pre-optimization ad, do not compete with the first page load.
+    const idle = () => typeof requestIdleCallback === 'function'
+      ? requestIdleCallback(start, { timeout: 1200 }) : setTimeout(start, 150);
+    if (document.readyState === 'complete') idle();
+    else window.addEventListener('load', idle, { once: true });
+  }
+
+  const cardObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      const state = cardImages.get(target);
+      if (isIntersecting && state) queueCardImage(target, state);
+    }
+  }) : null;
+
+  function checkImageVisibility() {
+    for (const [card, state] of cardImages) queueCardImage(card, state);
+  }
+
+  if (!cardObserver) {
+    window.addEventListener('scroll', checkImageVisibility, { passive: true });
+    window.addEventListener('resize', checkImageVisibility, { passive: true });
+  }
+
   function renderAd(card, ad) {
     card.hidden = !ad;
     const image = card.querySelector('img');
     const caption = card.querySelector('figcaption');
     let link = caption.querySelector('a');
-    const version = (cardRequests.get(card) || 0) + 1;
-    cardRequests.set(card, version);
     if (!ad) {
+      cardObserver?.unobserve(card);
+      cardImages.delete(card);
       image.removeAttribute('src');
       link?.removeAttribute('href');
+      caption.removeAttribute('title');
       return;
     }
-    const url = '/api/sponsors/image/' + encodeURIComponent(ad.id);
-    const commit = () => {
-      if (!link) {
-        link = document.createElement('a');
-        link.target = '_blank';
-        link.rel = 'sponsored noopener noreferrer';
-        link.addEventListener('click', () => track(link.dataset.sponsorId, 'click'));
-        caption.append(link);
-      }
-      const href = safeUrl(ad.linkUrl);
-      if (href) link.href = href;
-      else link.removeAttribute('href');
-      link.dataset.sponsorId = href ? ad.id : '';
-      link.textContent = ad.title;
-      caption.title = ad.title;
-    };
-    if (image.getAttribute('src') === url) { commit(); return; }
-    const nextImage = image.cloneNode(false);
-    nextImage.loading = 'eager';
-    nextImage.src = url;
-    nextImage.decode().then(() => {
-      if (cardRequests.get(card) !== version) return;
-      image.replaceWith(nextImage);
-      commit();
-    }).catch(() => {});
+
+    if (!link) {
+      link = document.createElement('a');
+      link.target = '_blank';
+      link.rel = 'sponsored noopener noreferrer';
+      link.addEventListener('click', () => track(link.dataset.sponsorId, 'click'));
+      caption.append(link);
+    }
+    const href = safeUrl(ad.linkUrl);
+    if (href) link.href = href;
+    else link.removeAttribute('href');
+    link.dataset.sponsorId = href ? ad.id : '';
+    link.textContent = ad.title;
+    caption.title = ad.title;
+
+    if (ad.imageVersion === null) {
+      cardObserver?.unobserve(card);
+      cardImages.delete(card);
+      image.removeAttribute('src');
+      return;
+    }
+    const query = new URLSearchParams();
+    if (ad.hasPreview === true) query.set('size', 'preview');
+    if (ad.imageVersion) query.set('v', ad.imageVersion);
+    const search = query.toString();
+    const url = '/api/sponsors/image/' + encodeURIComponent(ad.id) + (search ? '?' + search : '');
+    if (cardImages.get(card)?.url === url) return;
+    cardObserver?.unobserve(card);
+    image.removeAttribute('src');
+    cardImages.set(card, { url, preview: ad.hasPreview === true });
+    cardObserver?.observe(card);
   }
 
   /** 顶部公告式轮播条：替代右侧轮播位，依次展示 placement=carousel 的广告。 */
@@ -234,6 +291,7 @@
     }
     fixedLayout.hidden = available.length === 0;
     rail.hidden = !enabled || !wide.matches || fixedLayout.hidden;
+    if (!cardObserver) checkImageVisibility();
     // 固定位仅在桌面三栏实际可见时计入曝光，避免把隐藏内容算作展示。
     if (!rail.hidden && !document.hidden) for (const id of shownFixed) track(id, 'impression');
     if (!ads.length) return;
@@ -364,17 +422,32 @@
     restoreOriginal.hidden = !croppedFile;
   }
 
-  const cropEditor = window.createSponsorCropEditor({
-    dialog, form,
-    onApply(file, crop) {
-      if (croppedUrl) URL.revokeObjectURL(croppedUrl);
-      croppedUrl = URL.createObjectURL(file);
-      croppedFile = file;
-      savedCrop = crop;
-      updatePreview();
-    },
-  });
-  openCrop.addEventListener('click', () => { if (!publish.disabled && imageUrl) void cropEditor.open(imageUrl, savedCrop); });
+  let cropEditor, pendingCrop;
+  function openImageCrop(url) {
+    if (!url || pendingCrop?.url === url) return;
+    const request = { url };
+    pendingCrop = request;
+    void window.PrismHome.loadAsset('crop').then(() => {
+      if (pendingCrop !== request || imageUrl !== url || !dialog.open || publish.disabled) return;
+      cropEditor ||= window.createSponsorCropEditor({
+        dialog, form,
+        onApply(file, crop) {
+          if (croppedUrl) URL.revokeObjectURL(croppedUrl);
+          croppedUrl = URL.createObjectURL(file);
+          croppedFile = file;
+          savedCrop = crop;
+          updatePreview();
+        },
+      });
+      return cropEditor.open(url, savedCrop);
+    }).catch(() => {
+      if (imageUrl !== url || !dialog.open) return;
+      show(wording('裁剪工具暂未加载，原图已保留。可再次点击裁剪。', 'The crop tool couldn’t load. Your original is still selected; tap Crop to retry.'), true);
+    }).finally(() => {
+      if (pendingCrop === request) pendingCrop = undefined;
+    });
+  }
+  openCrop.addEventListener('click', () => { if (!publish.disabled) openImageCrop(imageUrl); });
   restoreOriginal.addEventListener('click', () => { if (!publish.disabled) clearCrop(); });
 
   for (const entry of entries) entry.addEventListener('click', () => { if (enabled) dialog.showModal(); });
@@ -408,7 +481,7 @@
       if (previewImage.naturalWidth * previewImage.naturalHeight > 24_000_000) throw new Error('Image dimensions too large');
       updatePreview();
       preview.hidden = false;
-      if (dialog.open && !publish.disabled) void cropEditor.open(url);
+      if (dialog.open && !publish.disabled) openImageCrop(url);
       return true;
     }).catch(() => {
       if (imageUrl === url) {
@@ -535,7 +608,10 @@
     else clearTimeout(stripTimer);
   };
   wide.addEventListener('change', refreshIfVisible);
-  document.addEventListener('visibilitychange', refreshIfVisible);
+  document.addEventListener('visibilitychange', () => {
+    refreshIfVisible();
+    if (!document.hidden) checkImageVisibility();
+  });
   setInterval(refreshIfVisible, 60_000);
   refreshIfVisible();
 })();

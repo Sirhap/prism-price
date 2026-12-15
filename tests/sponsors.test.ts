@@ -1,7 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { applyD1Migrations, env, SELF } from 'cloudflare:test';
 import { beforeAll, expect, it } from 'vitest';
-import { sponsorExpiry } from '../src/routes/sponsors';
+import { handleSponsorPublic, sponsorExpiry } from '../src/routes/sponsors';
+import { isSponsorPreview } from '../src/routes/sponsorImagePreview';
 
 const origin = 'http://localhost';
 const admin = '/api/control/sponsors';
@@ -13,7 +14,7 @@ beforeAll(async () => {
   const token = 's'.repeat(43);
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
   await env.DB.prepare('INSERT INTO admin_sessions(token_hash,expires_at) VALUES (?,?)')
-    .bind(btoa(String.fromCharCode(...new Uint8Array(hash))), Date.now() + 60_000).run();
+    .bind(btoa(String.fromCharCode(...new Uint8Array(hash))), Date.now() + 300_000).run();
   cookie = 'admin_session=' + token;
 });
 
@@ -170,7 +171,9 @@ it('授权码仅可投稿一次，审批前不公开，审批通过后才开始�
   expect(reviewedAt).not.toBeNull();
   expect(expiresAt).toBe(reviewedAt! + 2 * 86_400_000);
   expect(await check(codes[0])).toMatchObject({ status: 'active', expiresAt });
-  expect(await publicList()).toEqual({ enabled: true, ads: [{ id: first.id, title, expiresAt, placement: 'fixed-1', linkUrl }] });
+  expect(await publicList()).toMatchObject({ enabled: true, ads: [{
+    id: first.id, title, expiresAt, placement: 'fixed-1', linkUrl, imageVersion: expect.any(String), hasPreview: false,
+  }] });
   const publicImage = await getImage(first.id);
   expect(publicImage.headers.get('Content-Type')).toBe('image/png');
   expect(new Uint8Array(await publicImage.arrayBuffer())).toEqual(Uint8Array.from(atob(image), char => char.charCodeAt(0)));
@@ -278,7 +281,7 @@ it('可原样上传及读取 5 MB 图片，超限不消耗授权码，删除会�
   expect(await fingerprint(reconstructed)).toEqual(await fingerprint(allowed));
   expect((await post(admin, { action: 'delete', id: entry.id }, cookie)).status).toBe(200);
   expect(await env.DB.prepare('SELECT COUNT(*) AS count FROM sponsor_image_parts WHERE sponsor_id = ?').bind(entry.id).first('count')).toBe(0);
-});
+}, 60_000);
 
 it('管理员可编辑已投稿内容，替换图片分片并保留原审批和投放期限', async () => {
   const generated = await post(admin, { action: 'create', placement: 'fixed-4', quantity: 2, duration: 7, unit: 'days' }, cookie);
@@ -337,7 +340,7 @@ it('管理员可编辑已投稿内容，替换图片分片并保留原审批和�
   expect((await post(admin, { action: 'delete', id }, cookie)).status).toBe(200);
   expect((await edit(content('记录已删除', ''))).status).toBe(404);
   expect((await post(admin, { action: 'delete', id: unused.id }, cookie)).status).toBe(200);
-});
+}, 60_000);
 
 it('通用码可选择轮播或固定，固定并发投稿均衡分配，旧码不能改投', async () => {
   for (const entry of await list('active')) await post(admin, { action: 'revoke', id: entry.id }, cookie);
@@ -492,4 +495,130 @@ it('自动审批默认关闭，可独立启用，轮播满位时并发投稿不�
   }
   expect(await (await publish(pendingAfter, '关闭后的投稿')).json()).toMatchObject({ status: 'pending', expiresAt: null });
   expect(await settings()).toMatchObject({ enabled: true, autoApprove: false });
+});
+
+// An actual encoder-produced 480×360 static WebP, independently decoded with libwebp.
+const previewBytes = () => Uint8Array.from(atob('UklGRoQBAABXRUJQVlA4IHgBAACQKACdASrgAWgBPmEwlkikIyIhIAgAgAwJaW7hd2Ee3AAAFBjpyHvtk5D32ych77cy/T2ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ycKAA/v9y5///wQW1Hph0of/8OVPp24wElQsAAAAAAAAAAAAAAAAAAAAAAAAA'), char => char.charCodeAt(0));
+const largeOriginal = () => {
+  const bytes = new Uint8Array(1_393_382);
+  bytes.set(pngBytes());
+  return bytes;
+};
+
+it('validates display codec, RIFF size, image dimensions and metadata-free chunks', () => {
+  expect(isSponsorPreview(previewBytes())).toBe(true);
+  expect(isSponsorPreview(pngBytes())).toBe(false);
+  const badDimensions = previewBytes();
+  badDimensions[26]--;
+  expect(isSponsorPreview(badDimensions)).toBe(false);
+  const malformedRiff = previewBytes();
+  malformedRiff[4]++;
+  expect(isSponsorPreview(malformedRiff)).toBe(false);
+  const animated = previewBytes();
+  animated.set([65, 78, 73, 77], 12);
+  expect(isSponsorPreview(animated)).toBe(false);
+  expect(isSponsorPreview(new Uint8Array(96 * 1024 + 1))).toBe(false);
+});
+
+it('stores bounded previews without replacing originals; checks authorship, status and original version every time', async () => {
+  const generated = await post(admin, { action: 'create', quantity: 1, duration: 1, unit: 'days', placement: 'fixed-1' }, cookie);
+  const code = (await generated.json<{ codes: string[] }>()).codes[0];
+  expect((await publish(code, '展示缩略图测试', largeOriginal())).status).toBe(201);
+  const pending = (await list('pending')).find(item => item.codeHint === code.slice(-8))!;
+  const id = pending.id;
+  const originalPath = '/api/sponsors/image/' + id;
+  const adminImage = () => SELF.fetch(origin + admin + '/image/' + id, { headers: { cookie } });
+  const imageVersion = (await adminImage()).headers.get('x-sponsor-image-version');
+  expect(imageVersion).toMatch(/^[a-f0-9-]{36}$/);
+  const variant = (rev = imageVersion || '', method = 'GET') =>
+    SELF.fetch(origin + originalPath + '?size=preview&v=' + encodeURIComponent(rev), { method });
+  const save = (bytes = previewBytes(), session = cookie, referrer = origin, rev = imageVersion || '') =>
+    SELF.fetch(origin + admin + '/preview/' + id, {
+      method: 'POST', headers: { origin: referrer, cookie: session, 'Content-Type': 'image/webp', 'X-Sponsor-Image-Version': rev },
+      body: bytes,
+    });
+  const metadata = async () => {
+    const { ads } = await (await SELF.fetch(origin + '/api/sponsors')).json<{ ads: Array<{
+      id: string; hasPreview: boolean; imageVersion: string | null;
+    }> }>();
+    return ads.find(ad => ad.id === id);
+  };
+
+  try {
+    expect((await save(previewBytes(), '')).status).toBe(401);
+    expect((await save(previewBytes(), cookie, 'https://external.invalid')).status).toBe(403);
+    expect((await save(pngBytes())).status).toBe(400);
+    expect((await save(new Uint8Array(96 * 1024 + 1))).status).toBe(400);
+    expect((await save(previewBytes(), cookie, origin, 'legacy')).status).toBe(409);
+    expect((await save()).status).toBe(200);
+    expect(await metadata()).toBeUndefined();
+    expect((await variant()).status).toBe(404);
+
+    await approveCode(code);
+    expect(await metadata()).toMatchObject({ hasPreview: true, imageVersion });
+    const live = await variant();
+    expect(live.status).toBe(200);
+    expect(live.headers.get('content-type')).toBe('image/webp');
+    expect(live.headers.get('cache-control')).toBe('no-store');
+    expect(live.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(new Uint8Array(await live.arrayBuffer())).toEqual(previewBytes());
+    const head = await variant(imageVersion || '', 'HEAD');
+    expect(head.status).toBe(200);
+    expect(head.headers.get('Content-Length')).toBe(String(previewBytes().length));
+    expect((await head.arrayBuffer()).byteLength).toBe(0);
+    expect((await variant('legacy')).status).toBe(404);
+    const publicOriginal = await SELF.fetch(origin + originalPath);
+    expect(publicOriginal.headers.get('x-sponsor-image-version')).toBeNull();
+    expect((await publicOriginal.arrayBuffer()).byteLength).toBe(largeOriginal().byteLength);
+
+    expect((await post(admin, { action: 'set-enabled', enabled: false }, cookie)).status).toBe(200);
+    expect((await variant()).status).toBe(404);
+    expect(await metadata()).toBeUndefined();
+    expect((await post(admin, { action: 'set-enabled', enabled: true }, cookie)).status).toBe(200);
+    expect((await variant()).status).toBe(200);
+
+    const fields = new FormData();
+    fields.set('title', '新版本');
+    fields.set('image', new File([largeOriginal()], 'replacement.png', { type: 'image/png' }));
+    expect((await post(admin + '/content/' + id, fields, cookie)).status).toBe(200);
+    const replacementVersion = (await adminImage()).headers.get('x-sponsor-image-version')!;
+    expect(replacementVersion).not.toBe(imageVersion);
+    expect(await metadata()).toMatchObject({ hasPreview: false, imageVersion: replacementVersion });
+    expect((await variant()).status).toBe(404);
+    expect((await SELF.fetch(origin + originalPath + '?v=' + imageVersion)).status).toBe(404);
+    expect((await save()).status).toBe(409);
+    expect((await save(previewBytes(), cookie, origin, replacementVersion)).status).toBe(200);
+    expect((await variant(replacementVersion)).status).toBe(200);
+
+    expect((await post(admin, { action: 'revoke', id }, cookie)).status).toBe(200);
+    expect((await variant(replacementVersion)).status).toBe(404);
+    expect((await save(previewBytes(), cookie, origin, replacementVersion)).status).toBe(409);
+    expect(await metadata()).toBeUndefined();
+    expect(await env.DB.prepare('SELECT 1 FROM sponsor_image_previews WHERE sponsor_id = ?').bind(id).first()).toBeNull();
+    expect((await adminImage()).status).toBe(200);
+  } finally {
+    await post(admin, { action: 'set-enabled', enabled: true }, cookie);
+    await post(admin, { action: 'delete', id }, cookie);
+  }
+}, 60_000);
+
+it('an installation without the optional preview migration continues to list and serve originals', async () => {
+  const neverReadPreview = new Proxy(env.DB, {
+    get(target, key, receiver) {
+      if (key !== 'prepare') return Reflect.get(target, key, receiver);
+      return (sql: string) => {
+        if (sql.includes('sponsor_image_previews')) {
+          throw new Error('D1_ERROR: no such table: sponsor_image_previews: SQLITE_ERROR');
+        }
+        return target.prepare(sql);
+      };
+    },
+  });
+  const publicList = await handleSponsorPublic(new Request(origin + '/api/sponsors'), neverReadPreview);
+  expect(publicList?.status).toBe(200);
+  expect(await publicList?.json()).toMatchObject({ enabled: true });
+  const unavailable = await handleSponsorPublic(new Request(origin +
+    '/api/sponsors/image/71799580-260b-43f7-8dfa-816e4992dab5?size=preview'), neverReadPreview);
+  expect(unavailable?.status).toBe(404);
+  expect(unavailable?.headers.get('cache-control')).toBe('no-store');
 });

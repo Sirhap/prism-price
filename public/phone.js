@@ -236,7 +236,7 @@
   function menu() {
     showSheet("menu", L("更多操作", "More actions"));
     const dark = document.documentElement.dataset.theme === "dark";
-    const pet = !document.querySelector("#kunPet").hidden;
+    const pet = window.PrismHome?.petWanted() ?? !document.querySelector("#kunPet").hidden;
     const shortcuts = [
       ["share", "#shareFiltersBtn", L("分享筛选", "Share")],
       ["theme", "#themeToggleBtn", dark ? L("浅色模式", "Light") : L("深色模式", "Dark")],
@@ -384,7 +384,6 @@
     move(els.shopView, find(".ph-feed"));
     move(document.querySelector(".site-footer"), find(".ph-feed"));
     renderFilterControls();
-    sync();
   }
 
   function unmount() {
@@ -403,9 +402,9 @@
   }
 
   function layout() {
+    if (phoneLayout.matches === root.isConnected) return;
     if (phoneLayout.matches) mount();
-    else if (root.isConnected) unmount();
-    else return;
+    else unmount();
     if (state.allItems.length) renderProducts();
     if (state.shopsData.length) renderShops();
     updateResultStatus();

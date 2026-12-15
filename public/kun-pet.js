@@ -13,7 +13,6 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const sponsor = pet.querySelector(".kun-sponsor");
   const mobile = matchMedia("(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)");
-  const storageKey = () => mobile.matches ? "ldxp_kun_phone_hidden" : "ldxp_kun_hidden";
   let nextSponsor = performance.now() + 15000;
   let drag = null;
   let timer;
@@ -114,21 +113,15 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
   }
 
   function setHidden(hidden) {
+    window.PrismHome.setPetWanted(!hidden);
+    if (!hidden) window.PrismHome.installPetArt();
     pet.hidden = hidden;
-    try {
-      if (hidden) localStorage.setItem(storageKey(), "1");
-      else localStorage.removeItem(storageKey());
-    } catch {
-      // 隐私模式下仍允许本页收起和唤回。
-    }
   }
 
   function restoreVisibility() {
-    try {
-      pet.hidden = localStorage.getItem(storageKey()) === "1";
-    } catch {
-      pet.hidden = false;
-    }
+    const wanted = window.PrismHome.petWanted();
+    if (wanted) window.PrismHome.installPetArt();
+    pet.hidden = !wanted;
   }
   document.addEventListener("kun-toggle", () => {
     stop();
@@ -240,4 +233,5 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
       pupils.setAttribute("transform", `translate(${dx * scale} ${dy * scale})`);
     });
   });
+  window.prismPetLoaded = true;
 })();

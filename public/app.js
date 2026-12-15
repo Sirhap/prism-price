@@ -1083,6 +1083,18 @@ function toggleProductFavorite(productId) {
   if (!els.workbenchModal.hidden) renderWorkbenchBody();
 }
 
+function syncShopFavoriteButton(shopId, saved) {
+  const button = els.shopList.querySelector(`[data-fav-shop="${CSS.escape(shopId)}"]`);
+  if (!button) return;
+  button.setAttribute("aria-pressed", String(saved));
+  if (button.classList.contains("ph-star")) {
+    button.setAttribute("aria-label", saved ? L("取消收藏", "Unsave") : L("收藏", "Save"));
+  } else {
+    button.classList.toggle("is-active", saved);
+    button.textContent = saved ? "★" : "☆";
+  }
+}
+
 function toggleShopFavorite(shopObj) {
   if (!shopObj?.id) return;
   const existingIdx = state.favorites.shops.findIndex((s) => s.id === shopObj.id);
@@ -1099,15 +1111,19 @@ function toggleShopFavorite(shopObj) {
     });
     if (state.favorites.shops.length > 60) {
       const removed = state.favorites.shops.splice(60);
-      for (const item of removed) syncShopFavorite(item.id, false);
+      for (const item of removed) {
+        syncShopFavorite(item.id, false);
+        syncShopFavoriteButton(item.id, false);
+      }
     }
     showToast(L(`已收藏店铺：${shopObj.shopName}`, `Saved store: ${shopObj.shopName}`));
   }
   saveFavoritesToStorage();
-  syncShopFavorite(shopObj.id, isShopFavorited(shopObj.id));
-  if (isShopFavorited(shopObj.id)) document.dispatchEvent(new Event("kun-favorite"));
+  const saved = isShopFavorited(shopObj.id);
+  syncShopFavorite(shopObj.id, saved);
+  if (saved) document.dispatchEvent(new Event("kun-favorite"));
   renderWorkbenchIndicators();
-  if (state.mode === "shop") renderShops();
+  syncShopFavoriteButton(shopObj.id, saved);
   if (!els.workbenchModal.hidden) renderWorkbenchBody();
 }
 
@@ -2221,6 +2237,7 @@ function createPriceSelectHtml() {
   return `<div class="filter-field"><span>${escapeHtml(L("预设价格", "Price Range"))}</span><select data-filter-key="price"${cls} aria-label="${escapeHtml(L("价格筛选", "Price filter"))}" title="${escapeHtml(L("区间含下限、不含上限；500元及以上无上限", "Lower bound inclusive, upper exclusive; ¥500+ has no upper limit"))}">${options.join("")}</select></div>`;
 }
 
+const filterMarkup = new WeakMap();
 function renderFilterControls() {
   if (state.mode !== "product") return;
   const focusedSelect = document.activeElement?.matches("select[data-filter-key]")
@@ -2250,12 +2267,18 @@ function renderFilterControls() {
     state.moreFiltersOpen = false;
   }
 
-  els.primaryFilters.innerHTML = primary.join("");
-  els.moreFiltersPanel.innerHTML = more.join("");
+  const focusedContainer = focusedSelect?.closest("#primaryFilters, #moreFiltersPanel");
+  let replacedFocus = false;
+  for (const [container, html] of [[els.primaryFilters, primary.join("")], [els.moreFiltersPanel, more.join("")]]) {
+    if (filterMarkup.get(container) === html) continue;
+    container.innerHTML = html;
+    filterMarkup.set(container, html);
+    replacedFocus ||= focusedContainer === container;
+  }
   els.moreFiltersPanel.hidden = !window.prismPhone || more.length === 0;
   syncControlsFromState();
-  if (focusedKey) {
-    const select = els.primaryFilters.querySelector(`select[data-filter-key="${CSS.escape(focusedKey)}"]`);
+  if (focusedKey && replacedFocus) {
+    const select = focusedContainer.querySelector(`select[data-filter-key="${CSS.escape(focusedKey)}"]`);
     (select?.parentElement.querySelector(".select-picker-button") || select)?.focus({ preventScroll: true });
   }
 }
@@ -3868,7 +3891,7 @@ syncControlsFromState();
 renderWorkbenchIndicators();
 bindEvents();
 switchMode(state.mode, !els.toolsView.hidden);
-if (els.toolsView.hidden) loadInitialResults();
+window.prismInitialViewReady = els.toolsView.hidden ? loadInitialResults() : Promise.resolve();
 
 // 彩蛋只响应主动点击或空白处口令，不访问网络、不写存储、不播放声音。
 const KUN_EGG_LINES = [

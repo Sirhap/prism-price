@@ -4473,6 +4473,7 @@ html[data-theme="dark"] .tool-frames { --art-bg: #11342f; --art-grid: #8bd9b92c;
 .ai-action { display:inline-flex;align-items:center;margin-top:9px;padding:6px 10px;border:1px solid var(--accent-border);border-radius:8px;background:var(--accent-soft);color:var(--accent);font:700 11px var(--font-sans);text-decoration:none;cursor:pointer; }
 .ai-action:hover { border-color:var(--accent); }
 .ai-retry { border:0;background:var(--surface-subtle);color:var(--text-secondary); }
+.ai-boot-status { margin:0; padding:6px 14px; color:var(--text-muted); font-size:12px; }
 .ai-suggestions { display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 10px; }
 .ai-suggestions:empty { display:none; }
 .ai-chip { padding:5px 9px;border:1px solid var(--border);border-radius:999px;background:var(--surface-subtle);color:var(--text-secondary);font:600 11px var(--font-sans);cursor:pointer; }

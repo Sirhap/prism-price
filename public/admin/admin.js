@@ -901,6 +901,9 @@ const sponsorRecordImage = $('#sponsorRecordImage');
 const sponsorRecordImageLink = $('#sponsorRecordImageLink');
 const sponsorRecordImageError = $('#sponsorRecordImageError');
 const sponsorEditError = $('#sponsorEditError');
+const sponsorBuildPreview = $('#sponsorBuildPreview');
+const sponsorPreviewStatus = $('#sponsorPreviewStatus');
+let sponsorPreviewController;
 let selectedSponsor;
 let sponsorOpener;
 let sponsorImageObjectUrl;
@@ -925,6 +928,72 @@ function showSponsorImage(url) {
   else sponsorRecordImageLink.removeAttribute('href');
 }
 
+/** Explicitly prepare a center-filled 4:3 display variant. The original remains unchanged. */
+async function buildSponsorPreview(blob, signal) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    signal.throwIfAborted();
+    const { naturalWidth: width, naturalHeight: height } = image;
+    if (!width || !height || width * height > 24_000_000) throw new Error('原图尺寸过大或无法读取。');
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('浏览器无法生成缩略图。');
+    const scale = Math.max(480 / width, 360 / height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, (480 - width * scale) / 2, (360 - height * scale) / 2, width * scale, height * scale);
+    for (const quality of [.84, .72, .58, .42]) {
+      const preview = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', quality));
+      signal.throwIfAborted();
+      if (preview?.type !== 'image/webp') throw new Error('当前浏览器不支持输出 WebP，请使用 Chrome 或 Edge。');
+      if (preview.size <= 96 * 1024) return preview.size < blob.size ? preview : null;
+    }
+    throw new Error('无法生成 96 KB 以内的缩略图，原图未更改。');
+  } finally { URL.revokeObjectURL(url); }
+}
+
+sponsorBuildPreview.addEventListener('click', async () => {
+  if (!selectedSponsor || sponsorPreviewController) return;
+  const { id } = selectedSponsor;
+  const controller = new AbortController();
+  const { signal } = controller;
+  sponsorPreviewController = controller;
+  sponsorBuildPreview.disabled = true;
+  sponsorPreviewStatus.hidden = false;
+  sponsorPreviewStatus.textContent = '正在本机生成缩略图，原图不变…';
+  try {
+    const original = await fetch(sponsorImagePath(id), { cache: 'no-store', signal });
+    const version = original.headers.get('X-Sponsor-Image-Version');
+    if (!original.ok || !version) throw new Error('原图不可用，请刷新后重试。');
+    const source = await original.blob();
+    const preview = await buildSponsorPreview(source, signal);
+    if (!preview) {
+      sponsorPreviewStatus.textContent = '当前原图已经足够小，没有覆盖原图或保存缩略图。';
+      return;
+    }
+    const response = await fetch(sponsorEndpoint + '/preview/' + encodeURIComponent(id), {
+      method: 'POST', cache: 'no-store', signal, body: preview,
+      headers: { 'Content-Type': 'image/webp', 'X-Sponsor-Image-Version': version },
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.error || '缩略图保存失败，原图未更改。');
+    }
+    sponsorPreviewStatus.textContent = `展示缩略图已保存：${(source.size / 1024).toFixed(1)} KB → ${(preview.size / 1024).toFixed(1)} KB，原图不变。`;
+  } catch (error) {
+    if (!signal.aborted) sponsorPreviewStatus.textContent = error.message || '缩略图生成失败，原图未更改。';
+  } finally {
+    if (sponsorPreviewController === controller) {
+      sponsorPreviewController = undefined;
+      sponsorBuildPreview.disabled = false;
+    }
+  }
+});
+
 function showSponsorEditor() {
   $('#sponsorRecordHeading').textContent = '编辑赞助内容';
   $('#sponsorRecordDetails').hidden = true;
@@ -936,7 +1005,7 @@ function showSponsorEditor() {
   } else sponsorEditForm.elements.title.focus();
 }
 
-function openSponsorRecord(code, enabled, edit, opener) {
+function openSponsorRecord(code, enabled, previewAvailable, edit, opener) {
   selectedSponsor = code;
   sponsorOpener = opener;
   $('#sponsorRecordHeading').textContent = '赞助详情';
@@ -975,6 +1044,11 @@ function openSponsorRecord(code, enabled, edit, opener) {
   sponsorEditForm.hidden = true;
   $('#sponsorRecordDetails').hidden = false;
   $('#sponsorRecordEdit').hidden = code.redeemedAt == null;
+  const canBuildPreview = !carousel && Boolean(code.hasImage) && ['pending', 'active'].includes(code.status);
+  sponsorPreviewStatus.hidden = !canBuildPreview || previewAvailable;
+  if (canBuildPreview && !previewAvailable) sponsorPreviewStatus.textContent = '服务器尚未启用展示缩略图，原图仍可查看。';
+  sponsorBuildPreview.disabled = false;
+  sponsorBuildPreview.hidden = !canBuildPreview || !previewAvailable;
   showSponsorImage(code.redeemedAt == null || !code.hasImage ? '' : sponsorImagePath(code.id));
   sponsorDialog.showModal();
   if (compactDialogs.matches) {
@@ -991,6 +1065,8 @@ for (const button of sponsorDialog.querySelectorAll('[data-sponsor-close]')) {
   button.addEventListener('click', () => sponsorDialog.close());
 }
 sponsorDialog.addEventListener('close', () => {
+  sponsorPreviewController?.abort();
+  sponsorPreviewController = undefined;
   showSponsorImage('');
   if (compactDialogs.matches && sponsorOpener?.isConnected) sponsorOpener.focus({ preventScroll: true });
   sponsorOpener = null;
@@ -1147,7 +1223,7 @@ async function loadSponsors() {
       button.type = 'button';
       button.className = 'btn btn-secondary';
       button.textContent = label;
-      button.addEventListener('click', () => openSponsorRecord(code, data.enabled, label === '编辑', button));
+      button.addEventListener('click', () => openSponsorRecord(code, data.enabled, data.previewAvailable === true, label === '编辑', button));
       contentBtns.append(button);
     }
     contentText.append(contentBtns);

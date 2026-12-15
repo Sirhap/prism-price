@@ -2,18 +2,14 @@
  * 悬浮 AI 检索助手：面板交互、请求 /api/ai、渲染报价卡片与指南回答。
  * 对话仅保留在当前页面内存中。关闭面板不清空，开始新对话或刷新页面才重置。
  */
-(() => {
-  const toggle = document.getElementById("aiAssistantToggle");
-  const panel = document.getElementById("aiAssistantPanel");
-  const closeBtn = document.getElementById("aiAssistantClose");
-  const form = document.getElementById("aiForm");
+window.createPrismPublicAi = () => {
   const input = document.getElementById("aiInput");
   const messages = document.getElementById("aiMessages");
   const suggestions = document.getElementById("aiSuggestions");
   const newChat = document.getElementById("aiNewChat");
   const send = document.getElementById("aiSend");
   const greeting = messages?.firstElementChild;
-  if (!toggle || !panel || !form || !input || !messages || !suggestions || !newChat || !send || !greeting) return;
+  if (!input || !messages || !suggestions || !newChat || !send || !greeting) return;
 
   const t = (zh, en) => {
     try {
@@ -39,29 +35,12 @@
   let inFlight = null;
   let transcriptController = new AbortController();
   let retryButton = null;
-  let panelOpener = toggle;
 
   // 清理早期版本可能写入的持久化记录，本版本只保留当前页面内的记录
   try {
     localStorage.removeItem("prism_ai_history_v1");
   } catch {
     // ignore
-  }
-
-  function openPanel(trigger = toggle) {
-    panelOpener = trigger;
-    panel.hidden = false;
-    toggle.setAttribute("aria-expanded", "true");
-    toggle.classList.add("is-open");
-    input.focus();
-    scrollToBottom();
-  }
-
-  function closePanel(restoreFocus = false) {
-    panel.hidden = true;
-    toggle.setAttribute("aria-expanded", "false");
-    toggle.classList.remove("is-open");
-    if (restoreFocus && panelOpener.getClientRects().length) panelOpener.focus({ preventScroll: true });
   }
 
   function scrollToBottom() {
@@ -506,36 +485,6 @@
   }
 
   newChat.addEventListener("click", resetConversation);
-  toggle.addEventListener("click", () => {
-    if (panel.hidden) openPanel();
-    else closePanel();
-  });
-  closeBtn?.addEventListener("click", () => closePanel(true));
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (inFlight || !input.value.trim()) return;
-    const question = input.value;
-    input.value = "";
-    sendQuestion(question);
-    input.focus({ preventScroll: true });
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !panel.hidden) {
-      closePanel(true);
-    }
-  });
-  document.addEventListener("click", (event) => {
-    const trigger = event.target?.closest?.('#toolsView [data-action="ai"], .ph-ai[data-action="ai"]');
-    if (trigger) {
-      openPanel(trigger);
-      return;
-    }
-    if (panel.hidden) return;
-    // composedPath 保留事件派发时的祖先链；快捷按钮被移除后仍能判定为面板内部点击。
-    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-    if (path.includes(panel) || path.includes(toggle)) return;
-    closePanel();
-  });
-
   renderSuggestions(INITIAL_SUGGESTIONS);
-})();
+  return Object.freeze({ sendQuestion, busy: () => Boolean(inFlight) });
+};

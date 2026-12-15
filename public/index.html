@@ -33,14 +33,15 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=tools-workbench-1" />
+    <link rel="stylesheet" href="/styles.css?v=frontload-1" />
     <link rel="stylesheet" href="/phone.css?v=tools-workbench-1" />
     <link rel="stylesheet" href="/pwa-install.css?v=install-1" />
     <link rel="stylesheet" href="/kun-pet.css?v=pet-2" />
     <link rel="stylesheet" href="/desktop.css?v=desktop-a-1" media="(min-width: 1041px)" />
+    <link rel="preload" as="script" href="/phone.js?v=frontload-1" media="(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)" />
     <script src="/i18n.js?v=tools-workbench-1" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
-    <script src="/app.js?v=tools-tab-2" defer></script>
+    <script src="/app.js?v=frontload-1" defer></script>
   </head>
   <body>
     <!-- 极光与透视晶格背景层 -->
@@ -703,7 +704,7 @@
         <svg viewBox="80 332 320 500" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
           <defs>
             <!-- 以原画坐标裁出各层，静止时沿用原图的篮球、五官和衣服。 -->
-            <image id="kun-art" href="/kun-pet.webp?v=1" width="473" height="1024" />
+            <image id="kun-art" width="473" height="1024" />
             <clipPath id="kun-chick">
               <path d="M203 424C196 410 205 393 205 381Q205 357 222 350Q216 341 227 343L232 347Q258 341 269 364Q274 365 274 371Q286 373 290 381Q293 389 284 390Q299 425 275 428C259 430 244 442 220 439Q208 435 203 424Z"/>
             </clipPath>
@@ -824,6 +825,7 @@
               <p data-i18n="aiAssistant.greeting">你好！我可以帮你找报价、查店铺和了解开店流程。可以先说你想找什么，再补充预算或套餐要求。</p>
             </div>
           </div>
+          <p class="ai-boot-status" id="aiBootStatus" role="status" hidden></p>
           <div class="ai-suggestions" id="aiSuggestions"></div>
           <form class="ai-form" id="aiForm">
             <input id="aiInput" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="例如：便宜的 Claude 月付" data-i18n-placeholder="aiAssistant.placeholder" aria-label="向 AI 助手提问" data-i18n-aria="aiAssistant.inputAria">
@@ -838,13 +840,12 @@
         </section>
       </div>
     </div>
-    <script src="/sponsor-crop.js?v=sponsor-4x3" defer></script>
-    <script src="/sponsors.js?v=top-ad-1" defer></script>
-    <script src="/kun-pet.js?v=pet-2" type="module"></script>
-    <script src="/ai-markdown.js?v=md-1" defer></script>
-    <script src="/ai-stream.js?v=ai-stream-1" defer></script>
-    <script src="/ai-assistant.js?v=tools-workbench-1" defer></script>
     <script src="/pwa-install.js?v=install-1" defer></script>
-    <script src="/phone.js?v=install-1" defer></script>
+    <script src="/home-loaders.js?v=frontload-1" defer
+      data-phone="/phone.js?v=frontload-1" data-crop="/sponsor-crop.js?v=sponsor-4x3"
+      data-markdown="/ai-markdown.js?v=md-1" data-stream="/ai-stream.js?v=ai-stream-1"
+      data-assistant="/ai-assistant.js?v=frontload-1" data-pet="/kun-pet.js?v=frontload-1"
+      data-pet-image="/kun-pet.webp?v=1"></script>
+    <script src="/sponsors.js?v=frontload-1" defer></script>
   </body>
 </html>

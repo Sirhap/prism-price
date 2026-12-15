@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/admin/admin.31ab676e3335.css">
   <script src="/ai-markdown.js?v=md-1" defer></script>
   <script src="/ai-stream.js?v=ai-stream-1" defer></script>
-  <script type="module" src="/admin/admin.bab36e7cca8a.js"></script>
+  <script type="module" src="/admin/admin.b945281ec4e4.js"></script>
 </head>
 <body>
 <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
@@ -375,8 +375,10 @@
         <p id="sponsorRecordImageError" class="muted" role="status" hidden>图片加载失败。</p>
         <div id="sponsorRecordDetails">
           <dl id="sponsorRecordFields"></dl>
+          <p id="sponsorPreviewStatus" class="muted" role="status" hidden></p>
           <div class="sponsor-record-footer">
             <button type="button" class="btn btn-secondary" data-sponsor-close>关闭</button>
+            <button type="button" class="btn btn-secondary" id="sponsorBuildPreview" hidden>生成展示缩略图</button>
             <button type="button" class="btn btn-primary" id="sponsorRecordEdit">编辑</button>
           </div>
         </div>
