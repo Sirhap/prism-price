@@ -3369,10 +3369,6 @@ html[data-theme="dark"] .toast-item {
   }
 }
 
-#mobileMenu {
-  display: none;
-}
-
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px) {
   html,
   body {
@@ -3452,23 +3448,6 @@ html[data-theme="dark"] .toast-item {
     min-height: 40px;
     margin-bottom: 8px;
     box-shadow: var(--shadow-sm);
-  }
-
-  #mobileMenu {
-    display: inline-flex;
-    order: 2;
-    min-height: 40px;
-    padding: 0 10px;
-  }
-
-  #mobileMenu[aria-expanded="false"] ~ :is(.nav-pill, .masthead-cta) {
-    display: none;
-  }
-
-  .masthead-actions:has(#mobileMenu[aria-expanded="true"])::after {
-    content: "";
-    order: 3;
-    flex-basis: 100%;
   }
 
   .submit-shop-nav,
@@ -4340,7 +4319,6 @@ html[data-theme="dark"] .toast-item {
 .ai-disclaimer { margin:0;padding:0 16px 11px;color:var(--text-muted);font-size:10px;text-align:center; }
 
 .quick-dock { display: contents; }
-.dock-shortcut { display: none; }
 
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px) {
   html {
@@ -4362,37 +4340,9 @@ html[data-theme="dark"] .toast-item {
     box-shadow: 0 -4px 18px rgb(15 23 42 / 7%);
   }
 
-  .dock-shortcut,
-  .quick-dock .ai-fab,
-  .quick-dock .back-to-top {
-    position: static;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: 48px;
-    padding: 0 6px;
-    border: 0;
-    border-radius: 12px;
-    background: transparent;
-    box-shadow: none;
-    color: var(--text-secondary);
-    font: 700 14px var(--font-sans);
-  }
-
-  .dock-shortcut, .quick-dock .ai-assistant { flex: 1; }
-  .dock-shortcut svg { color: var(--accent); }
-  .quick-dock .back-to-top { order: 1; width: 44px; font-size: 20px; }
   .quick-dock .ai-assistant { position: static; }
-  .quick-dock .ai-fab { width: 100%; color: var(--accent); background: var(--accent-soft); }
-  .quick-dock .ai-fab-label { display: inline; white-space: nowrap; }
-  .quick-dock .ai-fab:hover { transform: none; }
-  .quick-dock .ai-fab.is-open { background: var(--accent-gradient); color: white; }
-  .quick-dock :is(.dock-shortcut, .back-to-top):active { background: var(--accent-soft); }
-
-  .quick-dock:has(.compare-dock:not([hidden])) :is(.dock-shortcut, .ai-fab-label),
+  .quick-dock .back-to-top { position: static; }
   .compare-dock-info { display: none; }
-  .quick-dock:has(.compare-dock:not([hidden])) .ai-assistant { flex: 0 0 46px; }
   .compare-dock {
     position: static;
     transform: none;
@@ -4426,7 +4376,7 @@ html[data-theme="dark"] .toast-item {
   .offer-action-cell { flex-wrap: wrap; }
   .guide-floating { bottom: var(--dock-space); }
   .masthead-actions > :is(.nav-pill, .masthead-cta) { flex-shrink: 1; }
-  .masthead :is(#workbenchBtn, #langToggleBtn, #themeToggleBtn, #mobileMenu) { min-width: 40px; justify-content: center; }
+  .masthead :is(#workbenchBtn, #langToggleBtn, #themeToggleBtn) { min-width: 40px; justify-content: center; }
   .select-picker-options button, .multi-picker-button { min-height: 44px; }
   .shop-card .shop-name-line h3 { overflow-wrap: anywhere; }
   .sponsor-strip-arrow { min-width: 32px; min-height: 32px; }
@@ -4461,7 +4411,6 @@ html[data-theme="dark"] .toast-item {
   .wordmark-mark { width: 28px; height: 28px; }
   .masthead #langToggleBtn { padding-inline: 4px; }
   .subtitle { text-wrap: balance; }
-  .quick-dock .ai-fab, .dock-shortcut { font-size: 13px; gap: 4px; }
   .compare-dock-actions .btn { padding-inline: 5px; font-size: 12px; }
   .search-controls-group .search-submit { padding-inline: 10px; }
   .search-submit svg { display: none; }

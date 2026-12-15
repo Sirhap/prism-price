@@ -15,7 +15,8 @@
   strip.before(stripHome);
   const mobile = matchMedia('(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)');
   const positionStrip = () => {
-    if (mobile.matches) masthead.before(strip);
+    if (mobile.matches && window.prismPhone) window.prismPhone.placeSponsor();
+    else if (mobile.matches) masthead.before(strip);
     else stripHome.after(strip);
   };
   positionStrip();

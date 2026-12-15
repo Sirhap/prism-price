@@ -1146,6 +1146,7 @@ function toggleProductCompare(productId) {
 }
 
 function renderWorkbenchIndicators() {
+  window.prismPhone?.sync();
   const compareCount = state.compareItems.length;
   const favCount = state.favorites.products.length + state.favorites.shops.length;
   const totalCount = compareCount + favCount;
@@ -1446,6 +1447,7 @@ function syncControlsFromState() {
   els.shopResetFiltersBtn.hidden = !hasShopFilters;
 
   syncSearchInputHelpers();
+  window.prismPhone?.sync();
   renderFilterNotice();
   renderActiveFilters();
   window.prismSelectPicker?.sync();
@@ -2207,8 +2209,7 @@ function renderFilterControls() {
 
   els.primaryFilters.innerHTML = primary.join("");
   els.moreFiltersPanel.innerHTML = more.join("");
-  els.moreFiltersPanel.hidden = !state.moreFiltersOpen || more.length === 0;
-  els.moreFiltersPanel.hidden = true;
+  els.moreFiltersPanel.hidden = !window.prismPhone || more.length === 0;
   syncControlsFromState();
   if (focusedKey) {
     const select = els.primaryFilters.querySelector(`select[data-filter-key="${CSS.escape(focusedKey)}"]`);
@@ -2217,6 +2218,7 @@ function renderFilterControls() {
 }
 
 function updateResultStatus() {
+  window.prismPhone?.sync();
   const product = state.mode === "product";
   const totalProducts = state.productsData?.total ?? 0;
   const visibleProducts = state.productsData?.visibleTotal ?? totalProducts;
@@ -2240,7 +2242,7 @@ function updateResultStatus() {
     submit.setAttribute('aria-busy', String(loading));
     submit.querySelector('.search-submit-label').textContent = loading
       ? L("正在检索…", "Searching…")
-      : L("立即检索", "Search");
+      : L(window.prismPhone ? "搜索" : "立即检索", "Search");
     submit.querySelector('.search-spinner').hidden = !loading;
     submit.querySelector('svg').hidden = loading;
   }
@@ -2491,6 +2493,7 @@ function renderOfferPanel(item) {
 }
 
 function renderProductRow(item) {
+  if (window.prismPhone) return window.prismPhone.product(item);
   const expanded = state.expandedGroupKeys.has(item.id);
   const isFaved = isProductFavorited(item.id);
   const isCompared = isProductCompared(item.id);
@@ -2572,6 +2575,7 @@ function renderProductRow(item) {
 
 /** 只更新被展开/操作的商品，保留其余列表节点与滚动位置。 */
 function renderProductGroup(key) {
+  window.prismPhone?.refreshOffers(key);
   const item = state.allItems.find((entry) => entry.id === key);
   const row = els.productList.querySelector(`[data-product-key="${CSS.escape(key)}"]`);
   if (!item || !row) return;
@@ -2621,6 +2625,7 @@ function renderProducts(append = false) {
 
   if (items.length === 0) {
     els.productList.innerHTML = "";
+    window.prismPhone?.placeSponsor();
     els.productEmpty.hidden = false;
     els.loadMoreWrap.hidden = true;
     return;
@@ -2634,6 +2639,7 @@ function renderProducts(append = false) {
     els.productList.innerHTML = items.map(renderProductRow).join("");
   }
 
+  window.prismPhone?.placeSponsor();
   if (state.page < totalPages && items.length < total) {
     els.loadMoreWrap.hidden = false;
     els.loadMoreBtn.textContent = L(
@@ -2806,6 +2812,7 @@ function renderShops(append = false) {
 
   if (shops.length === 0) {
     els.shopList.innerHTML = "";
+    window.prismPhone?.placeSponsor();
     els.shopEmpty.hidden = false;
     els.shopLoadMoreWrap.hidden = true;
     return;
@@ -2818,6 +2825,7 @@ function renderShops(append = false) {
   const cardsHtml = shops
     .filter((shop) => !renderedIds.has(shop.id))
     .map((s) => {
+      if (window.prismPhone) return window.prismPhone.shop(s);
       const shopLink = safeUrl(s.canonicalUrl) || safeUrl(s.shopUrl);
       const rawUrl = shopLink || s.canonicalUrl || s.shopUrl || "";
       const displayUrl = rawUrl || L("未记录网址", "No URL");
@@ -2878,6 +2886,7 @@ function renderShops(append = false) {
     els.shopList.innerHTML = cardsHtml;
   }
 
+  window.prismPhone?.placeSponsor();
   if (state.shopPage < totalPages && shops.length < total) {
     els.shopLoadMoreWrap.hidden = false;
     els.shopLoadMoreBtn.textContent = L(
@@ -3230,8 +3239,7 @@ function submitSearch() {
   if (composing) return;
   if (phoneLayout.matches) {
     els.searchInput.blur();
-    for (const fold of document.querySelectorAll(".mobile-fold[open]")) fold.open = false;
-    els.resultStatus.closest(".results-toolbar").scrollIntoView({ block: "start" });
+    window.prismPhone?.showResults();
   }
   const nextQuery = els.searchInput.value.trim();
   const loading = state.mode === "shop" ? state.shopLoading : state.productLoading;
@@ -3317,6 +3325,28 @@ function trapModalFocus(modalEl, event) {
     first?.focus();
   }
   return true;
+}
+
+function selectProductGroup(nextGroup) {
+  if (nextGroup === state.group) return;
+  state.group = nextGroup;
+  const staticCleared = enforceProductContextConstraints();
+  if (staticCleared.length > 0) {
+    setFilterNotice(
+      L(
+        `已自动清除当前条件下不适用的筛选：${staticCleared.join("、")}`,
+        `Cleared incompatible filters: ${staticCleared.join(", ")}`,
+      ),
+    );
+  } else {
+    setFilterNotice("");
+  }
+  syncControlsFromState();
+  syncStateToUrl();
+  fetchProducts(false, false, {
+    cleanScope: "group",
+    carriedClearedLabels: staticCleared,
+  });
 }
 
 function bindEvents() {
@@ -3564,37 +3594,14 @@ function bindEvents() {
 
   els.brandChips.addEventListener("click", (event) => {
     const btn = event.target.closest("[data-group]");
-    if (!btn) return;
-    const nextGroup = btn.dataset.group || "all";
-    if (nextGroup === state.group) return;
-    state.group = nextGroup;
-    const staticCleared = enforceProductContextConstraints();
-    if (staticCleared.length > 0) {
-      setFilterNotice(
-        L(
-          `已自动清除当前条件下不适用的筛选：${staticCleared.join("、")}`,
-          `Cleared incompatible filters: ${staticCleared.join(", ")}`,
-        ),
-      );
-    } else {
-      setFilterNotice("");
-    }
-    syncControlsFromState();
-    syncStateToUrl();
-    if (phoneLayout.matches) {
-      const fold = els.brandChips?.closest("details");
-      if (fold) fold.open = false;
-    }
-    fetchProducts(false, false, {
-      cleanScope: "group",
-      carriedClearedLabels: staticCleared,
-    });
+    if (btn) selectProductGroup(btn.dataset.group || "all");
   });
 
   els.productList.addEventListener("click", (event) => {
     const toggleBtn = event.target.closest("[data-toggle-key]");
     if (toggleBtn) {
       const key = toggleBtn.dataset.toggleKey;
+      if (window.prismPhone) return window.prismPhone.openOffers(key);
       if (state.expandedGroupKeys.has(key)) {
         state.expandedGroupKeys.delete(key);
       } else {
@@ -3951,7 +3958,7 @@ document.addEventListener('click', async (event) => {
     const { snapshot, result } = await syncShopFromBrowser(button.dataset.shopId, button.dataset.shopUrl);
     const synced = result?.lastSyncedAt ? formatSyncTime(result.lastSyncedAt) : null;
     const syncNote = synced ? L(` · 最近同步 ${synced}`, ` · Last synced ${synced}`) : "";
-    const container = button.closest('.offer-row, .shop-card');
+    const container = button.closest('.offer-row, .shop-card, .ph-offer, .ph-card');
     if (!container) return;
     let status = container.querySelector('.browser-refresh-result');
     if (!status) { status = document.createElement('p'); status.className = 'browser-refresh-result'; status.setAttribute('role', 'status'); container.appendChild(status); }
@@ -4054,7 +4061,7 @@ document.addEventListener('click', async (event) => {
     renderFloatingCopy();
     document.querySelector('.layout')?.classList.add('guide-spotlight-parent');
     els.shopControlsWrap.classList.add('guide-spotlight'); els.shopList.classList.add('guide-spotlight');
-    els.shopControlsWrap.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',block:'start'});
+    (window.prismPhone ? els.shopList : els.shopControlsWrap).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',block:'start'});
   });
   floating.querySelector('[data-guide-float-close]').addEventListener('click', hideFloating);
   floating.querySelector('[data-guide-float-back]').addEventListener('click', () => reopen(1));
@@ -4097,72 +4104,3 @@ window.addEventListener("prism:langchange", () => {
   if (!els.profileModal.hidden && state.activeProfileShopId) openShopProfile(state.activeProfileShopId);
   refreshPublicSettings();
 });
-
-/**
- * 移动端折叠面板控制器（首页品牌雷达与筛选条）：
- * 桌面端始终展开，窄屏默认折叠，并记住用户手动切换。
- */
-(() => {
-  const folds = [...document.querySelectorAll("details.mobile-fold")];
-  if (folds.length === 0) return;
-  const menu = document.querySelector("#mobileMenu");
-  menu.addEventListener("click", () => {
-    menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));
-  });
-  // iOS 弹出键盘时仅可见视口缩小，固定底栏仍以布局视口为准。
-  const viewport = window.visualViewport;
-  const dock = document.querySelector(".quick-dock");
-  const updateKeyboardInset = () => {
-    if (!phoneLayout.matches || !viewport || viewport.scale !== 1) return;
-    const inset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-    dock.style.setProperty("--keyboard-offset", inset + "px");
-    dock.style.setProperty("--visible-height", viewport.height + "px");
-  };
-  viewport?.addEventListener("resize", updateKeyboardInset);
-  viewport?.addEventListener("scroll", () => {
-    if (!document.querySelector("#aiAssistantPanel").hidden) updateKeyboardInset();
-  });
-
-  const controls = els.productControlsWrap.parentElement;
-  const brandHome = els.brandRail.parentElement;
-  const filters = els.productControlsWrap.querySelector("details");
-  const brands = els.brandRail.querySelector("details");
-
-  document.querySelector("#jumpSearch").addEventListener("click", () => {
-    els.searchInput.focus({ preventScroll: true });
-    els.searchInput.scrollIntoView({ block: "center" });
-  });
-  document.querySelector("#jumpFilters").addEventListener("click", () => {
-    if (state.mode === "product") {
-      brands.open = false;
-      filters.open = true;
-      filters.querySelector("summary").focus({ preventScroll: true });
-    } else {
-      els.shopControlsWrap.querySelector(".select-picker-button, select:not(.select-picker-source)")?.focus({ preventScroll: true });
-    }
-    controls.scrollIntoView({ block: "start" });
-  });
-
-  const remembered = new WeakMap();
-  const apply = () => {
-    updateKeyboardInset();
-    // 复用同一组控件与事件，旋转屏幕时保留当前选择。
-    if (phoneLayout.matches) controls.prepend(els.brandRail);
-    else brandHome.prepend(els.brandRail);
-    for (const fold of folds) {
-      if (!phoneLayout.matches) {
-        fold.open = true;
-        continue;
-      }
-      const saved = remembered.get(fold);
-      fold.open = saved === undefined ? fold.dataset.mobileOpen === "1" : saved;
-    }
-  };
-  for (const fold of folds) {
-    fold.addEventListener("toggle", () => {
-      if (phoneLayout.matches) remembered.set(fold, fold.open);
-    });
-  }
-  apply();
-  phoneLayout.addEventListener("change", apply);
-})();

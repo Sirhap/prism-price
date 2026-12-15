@@ -1,0 +1,99 @@
+/**
+ * 对有数据的预览站或正式站执行手机浏览器验收。
+ * 需 Playwright 和本机 Edge，可通过 BROWSER_CHANNEL 切换到 chrome。
+ * node scripts/check-phone.cjs https://parity.sirhao.top/
+ * 仅操作临时浏览器中的商品收藏和对比，不提交店铺、不访问交易链接。
+ */
+const assert = require("node:assert/strict");
+const { chromium, devices } = require("playwright");
+
+async function checkLayout(page, width, height) {
+  await page.setViewportSize({ width, height });
+  await page.locator(".ph-nav").waitFor();
+  const problems = await page.evaluate(() => {
+    const selectors = ".ph-header,.ph-nav,.ph-sort,.ph-card,.ph-offer,.ph-summary,.ph-sheet,.ph-body,.ph-order,.ph-tags";
+    return Array.from(document.querySelectorAll(selectors)).filter((node) => {
+      const box = node.getBoundingClientRect();
+      return box.width && (box.left < -1 || box.right > innerWidth + 1 || node.scrollWidth > node.clientWidth + 1);
+    }).map(node => node.className);
+  });
+  assert.deepEqual(problems, [], `布局溢出 ${width}×${height} ${problems.join(", ")}`);
+}
+
+async function verify(page, url) {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const tap = selector => page.locator(selector).first().tap();
+  const shot = name => page.screenshot({ path: `output/phone/${name}.png` });
+  const action = key => tap(`[data-action="${key}"]`);
+  async function query(path, click) {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/" + path);
+    await click();
+    const result = await response;
+    assert.equal(result.status(), 200, result.url());
+    await page.locator(path === "products" ? '#productView[aria-busy="false"]' : '#shopView[aria-busy="false"]').waitFor();
+    return new URL(result.url()).searchParams;
+  }
+
+  await page.goto(url);
+  await page.locator("#productList .ph-card").first().waitFor();
+  await checkLayout(page, 390, 844);
+  await shot("home");
+  await tap(".ph-bottom .ph-quote");
+  await page.locator(".ph-offer").first().waitFor();
+  await shot("offers");
+  for (const [width, height] of [[320, 640], [375, 812], [430, 932], [844, 390], [390, 844]]) {
+    await checkLayout(page, width, height);
+  }
+  await action("close");
+  await action("filters");
+  assert(await page.locator(".ph-order select").isVisible());
+  await shot("filters");
+  await action("close");
+
+  await tap("[data-fav-product]");
+  await tap("[data-compare-product]");
+  await action("compare");
+  assert.equal(await page.innerText("#wbCompareCount"), "1");
+  assert.equal(await page.innerText("#wbFavCount"), "1");
+  await tap(".modal-close[data-close-workbench]");
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.locator("#productList .product-row").first().waitFor();
+  assert(await page.locator("#searchForm").isVisible());
+  await checkLayout(page, 390, 844);
+  assert.equal(await page.innerText(".ph-nav em"), "1");
+  assert.equal(await page.locator("[data-fav-product]").first().getAttribute("aria-pressed"), "true");
+
+  await page.fill("#searchInput", "ChatGPT");
+  const search = await query("products", () => page.press("#searchInput", "Enter"));
+  assert.equal(search.get("q"), "ChatGPT");
+  await page.locator(".ph-card").first().waitFor();
+  await shot("search");
+  if (await page.isVisible("#loadMoreBtn")) {
+    const before = await page.locator("#productList .ph-card").count();
+    await query("products", () => tap("#loadMoreBtn"));
+    assert(await page.locator("#productList .ph-card").count() > before);
+  }
+  await query("products", () => action("sort"));
+  assert.equal(new URL(page.url()).searchParams.get("sort"), "price-asc");
+  await query("shops", () => action("shop"));
+  await page.locator("#shopList .ph-card").first().waitFor();
+  await shot("shops");
+  await query("shops", () => action("sort"));
+  await query("shops", () => action("stock"));
+  const filters = new URL(page.url()).searchParams;
+  assert.equal(filters.get("onlyInStock"), "1");
+  assert.equal(filters.get("hasIntegrationCode"), "1");
+  assert.deepEqual(errors, []);
+}
+
+(async () => {
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || "msedge" });
+  try {
+    const page = await browser.newPage({ ...devices["iPhone 13"], locale: "zh-CN" });
+    await verify(page, process.argv[2] || "http://localhost:8787/");
+    console.log("手机布局及比价流程验收通过，截图已保存至 output/phone/");
+  } finally {
+    await browser.close();
+  }
+})();

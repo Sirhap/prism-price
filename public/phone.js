@@ -1,0 +1,392 @@
+/**
+ * 手机端视图。复用 app.js 的查询状态和操作，切换布局时只迁移带有事件的节点，
+ * 商品和店铺卡片由各自的渲染器重建，不复制请求或本地存储。
+ */
+(() => {
+  const paths = {
+    star: "M12 3l2.8 5.8 6.4 1-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-1Z",
+    ai: "M10 3Q11 11 19 12Q11 13 10 21Q9 13 2 12Q9 11 10 3ZM19 2v6m-3-3h6",
+    menu: "M3 6h18M3 12h18M3 18h18",
+    next: "M9 6l6 6-6 6",
+    sort: "M8 5v14m-4-4 4 4 4-4M16 19V5m-4 4 4-4 4 4",
+    filter: "M3 5h18l-7 8v6l-4 2v-8Z",
+    home: "M3 11l9-8 9 8v9h-6v-6H9v6H3Z",
+    shop: "M4 11v10h16V11M4 4h16l2 5a3.3 3.3 0 0 1-6.6 0 3.4 3.4 0 0 1-6.8 0A3.3 3.3 0 0 1 2 9ZM9 21v-6h6",
+    compare: "M12 3v18M4 6h16M5 6l-4 9a5 4 0 0 0 8 0L5 6M19 6l-4 9a5 4 0 0 0 8 0L19 6M8 21h8",
+    close: "M5 5l14 14M19 5 5 19",
+  };
+  const icon = (key, width = 20) =>
+    `<svg aria-hidden="true" width="${width}" height="${width}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;
+  const tile = (group) => `<span class="ph-tile" data-brand="${escapeHtml(group)}" style="${getGroupBrandStyle(group)}">${getGroupIconHtml(group)}</span>`;
+  const price = (value) => formatPrice(value).replace(/\.00$/, "");
+  const root = document.createElement("main");
+  root.className = "ph";
+  root.innerHTML = `
+    <header class="ph-header">
+      <div class="ph-line">
+        <h1><img src="/favicon.svg" alt="" width="30" height="30"><span></span></h1>
+        <button class="ph-ai" data-action="ai">${icon("ai", 18)}<span></span></button>
+        <button class="ph-menu" data-action="menu">${icon("menu", 23)}</button>
+      </div>
+      <div class="ph-search"></div>
+      <div class="ph-categories"></div>
+    </header>
+    <div class="ph-sort"></div>
+    <div class="ph-feed"></div>
+    <nav class="ph-nav"></nav>
+    <dialog class="ph-sheet" aria-labelledby="phTitle">
+      <header><h2 id="phTitle"></h2><button data-action="close">${icon("close", 23)}</button></header>
+      <div class="ph-body">
+        <div class="ph-options">
+          <label class="ph-order filter-field"><span></span><select></select></label>
+        </div>
+        <div class="ph-content"></div>
+      </div>
+      <footer><button data-action="done"></button></footer>
+    </dialog>`;
+
+  const find = (selector) => root.querySelector(selector);
+  const dialog = find("dialog");
+  const content = find(".ph-content");
+  const controls = document.querySelector(".controls-bar");
+  const strip = document.querySelector("#sponsorStrip");
+  const desktop = document.querySelector("main.layout");
+  const search = document.querySelector("#searchForm");
+  const nav = find("nav");
+  const order = find(".ph-order select");
+  const locations = new Map();
+  let offerKey = null;
+
+  function star(id, type, saved) {
+    return `<button class="ph-star" data-fav-${type}="${escapeHtml(id)}" aria-label="${saved ? L("取消收藏", "Unsave") : L("收藏", "Save")}" aria-pressed="${saved}">${icon("star", 22)}</button>`;
+  }
+
+  function product(item) {
+    const key = escapeHtml(item.id);
+    const tags = [formatGroupLabel(item.group), item.warrantyText || item.category];
+    if (item.offers?.[0]?.stockBand === "out") tags.unshift(L("最低价缺货", "Lowest out of stock"));
+    return `<article class="ph-card" data-product-key="${key}">
+      <div class="ph-info">
+        ${tile(item.group)}
+        <button class="ph-copy" data-toggle-key="${key}">
+          <strong>${escapeHtml(item.name)}</strong>
+          <small>${escapeHtml(tags.filter(Boolean).join(" · "))}</small>
+        </button>
+        ${star(item.id, "product", isProductFavorited(item.id))}
+      </div>
+      <div class="ph-line ph-bottom">
+        <b class="ph-price">${price(item.minPrice)}${item.shopCount > 1 ? `<small>${L("起", "+")}</small>` : ""}</b>
+        <button class="ph-add" data-compare-product="${key}" aria-pressed="${isProductCompared(item.id)}" aria-label="${L("加入或移出对比", "Toggle comparison")}">${icon("compare", 19)}</button>
+        <button class="ph-quote" data-toggle-key="${key}">${item.shopCount > 1 ? L(`${item.shopCount} 家比价`, `${item.shopCount} stores`) : L("查看报价", "View offer")}${icon("next", 15)}</button>
+      </div>
+    </article>`;
+  }
+
+  function shop(s) {
+    const id = escapeHtml(s.id);
+    const categories = (s.mainCategories || []).slice(0, 3).map((c) =>
+      `<span>${escapeHtml(formatGroupLabel(c.group))}</span>`).join("");
+    return `<article class="ph-card" data-shop-key="${id}">
+      <div class="ph-info">
+        <span class="ph-tile" style="background:${shopAvatarGradient(s.shopName)}">${escapeHtml(shopInitialChar(s.shopName))}</span>
+        <button class="ph-copy" data-open-shop="${id}">
+          <strong>${escapeHtml(s.shopName)}</strong>
+          <small>${escapeHtml(formatShopSystemLabel(s.systemTypeLabel, s.systemType))} · ${escapeHtml(formatFullDateTime(s.lastSyncedAt))}</small>
+        </button>
+        ${star(s.id, "shop", isShopFavorited(s.id))}
+      </div>
+      <div class="ph-tags">${categories}${renderIntegrationCodes(s.integrationCodes)}</div>
+      <div class="ph-line ph-shopfoot"><span>${L("收录商品", "Products")} <b>${Number(s.productCount || 0)}</b></span>
+        ${refreshButton("shop", s.id, s.canonicalUrl || s.shopUrl)}
+        <button data-open-shop="${id}">${L("查看店铺", "Store info")}${icon("next", 16)}</button>
+      </div>
+    </article>`;
+  }
+
+  function showSheet(kind, title) {
+    dialog.dataset.kind = kind;
+    find("#phTitle").textContent = title;
+    find(".ph-options").hidden = kind !== "filters" && kind !== "brands";
+    dialog.querySelector("footer").hidden = find(".ph-options").hidden;
+    content.replaceChildren();
+    if (!dialog.open) dialog.showModal();
+    find(".ph-body").scrollTop = 0;
+  }
+
+  function openOffers(key) {
+    offerKey = key;
+    showSheet("offers", L("同款比价", "Compare offers"));
+    refreshOffers(key);
+  }
+
+  function refreshButton(kind, id, shopUrl, itemUrl = "") {
+    const url = safeUrl(shopUrl);
+    if (!browserRefreshSupported(url)) return "";
+    return `<button class="ph-refresh" data-browser-refresh="${kind}" data-shop-id="${escapeHtml(id)}"
+      data-shop-url="${escapeHtml(url)}" data-item-url="${escapeHtml(safeUrl(itemUrl))}">${L("↻ 刷新参考", "↻ Refresh")}</button>`;
+  }
+
+  function offerRow(offer) {
+    const link = safeUrl(offer.itemUrl) || safeUrl(offer.shopUrl);
+    const label = safeUrl(offer.itemUrl) ? L("看商品", "View") : L("去店铺", "Visit");
+    return `<div class="ph-offer">
+      <div class="ph-copy">
+        <button class="ph-copy" data-profile="${escapeHtml(offer.shopId)}">
+          <strong>${escapeHtml(offer.shopName)} ${icon("next", 13)}</strong>
+          <small>${escapeHtml(formatStockObservation(offer.stockBand))} · ${escapeHtml(formatFullDateTime(offer.lastSyncedAt))}</small>
+          ${offer.longTermOutOfStock ? L("连续 3 天缺货", "Out for 3+ days") : ""}
+        </button>
+        ${refreshButton("offer", offer.shopId, offer.shopUrl, offer.itemUrl)}
+      </div>
+      <b>${price(offer.price)}</b>
+      ${link ? `<a class="ph-quote" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${label}</a>` : ""}
+    </div>`;
+  }
+
+  function refreshOffers(key) {
+    if (!dialog.open || key !== offerKey) return;
+    const item = state.allItems.find((entry) => entry.id === key);
+    if (!item) return dialog.close();
+    const cacheKey = fullOffersKey(key);
+    const offers = [...(state.fullOffersCache.get(cacheKey) || item.offers || [])].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+    const labels = [L("最低价", "Low"), L("中位价", "Median"), L("最高价", "High")];
+    const loading = state.loadingOfferKeys.has(cacheKey);
+    content.innerHTML = `
+      <div class="ph-info">${tile(item.group)}<strong>${escapeHtml(item.name)}</strong></div>
+      <div class="ph-summary">${[item.minPrice, item.medianPrice, item.maxPrice].map((v, i) =>
+        `<div>${labels[i]}<b>${price(v)}</b></div>`).join("")}</div>
+      <div class="ph-line"><h3>${L(`${item.shopCount} 家店铺报价`, `${item.shopCount} stores`)}</h3><small>${L("价格从低到高", "Lowest first")}</small></div>
+      ${offers.map(offerRow).join("")}
+      ${offers.length < item.offerCount ? `<button class="ph-more" data-action="more" ${loading ? "disabled" : ""}>${loading ? L("加载中…", "Loading…") : L("查看全部报价", "All offers")}</button>` : ""}
+      <p class="ph-note">${L("报价仅供参考，实际价格与库存以店铺页面为准", "Verify price and availability with the store.")}</p>`;
+  }
+
+  function placeSponsor() {
+    const list = state.mode === "product" ? els.productList : els.shopList;
+    const second = list.querySelector(".ph-card + .ph-card");
+    if (second) {
+      if (second.nextElementSibling !== strip) second.after(strip);
+    } else {
+      list.after(strip);
+    }
+  }
+
+  const brands = ["ChatGPT", "Claude", "Gemini", "Codex", "all"];
+  // 一次请求会多次更新加载状态。控件未变化时保留节点和键盘焦点。
+  const rendered = new WeakMap();
+  function updateButtons(container, markup) {
+    if (rendered.get(container) === markup) return;
+    container.innerHTML = markup;
+    rendered.set(container, markup);
+  }
+
+  function sync() {
+    const stores = state.mode === "shop";
+    const busy = stores ? state.shopLoading : state.productLoading;
+    find("h1 span").textContent = stores ? L("找店铺", "Stores") : L("棱镜比价", "PRISM Parity");
+    find(".ph-ai span").textContent = L("AI 帮找", "Ask AI");
+    find(".ph-menu").ariaLabel = L("更多操作", "More actions");
+    nav.ariaLabel = L("手机主导航", "Main navigation");
+    find('[data-action="close"]').ariaLabel = L("关闭", "Close");
+    els.searchInput.placeholder = stores ? L("搜索店名、品牌或网址", "Search stores or URLs") : L("搜索商品、套餐或店铺", "Search products or stores");
+    updateButtons(find(".ph-categories"), brands.map((g) => {
+      const active = stores ? state.shopBrands.includes(g) : state.group === g && g !== "all";
+      return `<button data-brand-key="${g}" aria-pressed="${active}">${tile(g)}${g === "all" ? L("全部", "All") : g}</button>`;
+    }).join(""));
+    find(".ph-order").hidden = stores;
+    if (!stores && order.dataset.lang !== document.documentElement.lang) {
+      order.dataset.lang = document.documentElement.lang;
+      find(".ph-order span").textContent = L("排序方式", "Sort by");
+      order.replaceChildren(...Array.from(els.sortSelect.options, option => new Option(option.text, option.value)));
+    }
+    order.value = state.sort;
+    const stock = stores ? state.shopHasIntegrationCode : state.hideLastSyncOutOfStock;
+    const labels = [L("综合", "Default"), stores ? L("有商品", "Has items") : L("价格", "Price"),
+      stores ? L("有对接码", "Has code") : L("隐藏缺货", "In stock"), L("筛选", "Filters")];
+    const active = [
+      stores ? !state.shopOnlyInStock && !stock : state.sort === "relevance",
+      stores ? state.shopOnlyInStock : state.sort === "price-asc",
+      stock,
+      stores ? state.shopOnlyInStock || state.shopBrands.length || state.shopSystemType !== "all"
+        : state.group !== "all" || [state.type, state.plan, state.duration, state.price].some(v => v !== "all") || hasCustomPriceFilter()];
+    updateButtons(find(".ph-sort"), ["default", "sort", "stock", "filters"].map((key, i) =>
+      `<button data-action="${key}" aria-pressed="${!!active[i]}">${i === 3 ? icon("filter", 16) : ""}${labels[i]}${i === 1 && !stores ? icon("sort", 14) : ""}</button>`).join(""));
+    updateButtons(nav, ["product", "shop", "compare", "favorites"].map((key, i) =>
+      `<button data-action="${key}" ${state.mode === key ? 'aria-current="page"' : ""}>${icon(["home", "shop", "compare", "star"][i], 23)}
+        ${[L("比价", "Prices"), L("店铺", "Stores"), L("对比", "Compare"), L("收藏", "Saved")][i]}
+        ${i === 2 && state.compareItems.length ? `<em>${state.compareItems.length}</em>` : ""}</button>`).join(""));
+    const total = stores ? state.shopTotal : state.productsData?.total;
+    find('[data-action="done"]').textContent = busy ? L("查询中…", "Loading…") : L(`查看结果（${total ?? 0}）`, `Results (${total ?? 0})`);
+  }
+
+  function showResults() {
+    window.scrollTo({ top: find(".ph-header").offsetHeight, behavior: "instant" });
+  }
+
+  function menu() {
+    showSheet("menu", L("更多操作", "More actions"));
+    const entries = [
+      ["#shareFiltersBtn", L("分享当前筛选", "Share search")],
+      ["#themeToggleBtn", L("切换深浅色", "Toggle theme")],
+      ["#langToggleBtn", L("English", "中文")],
+      ["#submitShopBtn", L("添加收录店铺", "Submit store")],
+      [".sponsor-nav", L("赞助推广", "Sponsorship")],
+      [".masthead-cta", L("我想开店", "Open a store")],
+    ];
+    content.innerHTML = entries.filter(([selector]) => !document.querySelector(selector).hidden)
+      .map(([selector, label]) => `<button data-trigger="${selector}">${label}${icon("next", 16)}</button>`).join("");
+  }
+
+  order.addEventListener("change", () => changeSort(order.value));
+
+  function changeSort(value) {
+    els.sortSelect.value = value;
+    els.sortSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    if (!dialog.open) showResults();
+  }
+
+  root.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const { action, brandKey, trigger, profile } = button.dataset;
+    const stores = state.mode === "shop";
+    if (trigger) {
+      dialog.close();
+      document.querySelector(trigger).click();
+    } else if (profile) {
+      dialog.close();
+      openShopProfile(profile);
+    } else if (brandKey && brandKey !== "all") {
+      if (stores) applyShopBrands(state.shopBrands.includes(brandKey) ? [] : [brandKey]);
+      else selectProductGroup(state.group === brandKey ? "all" : brandKey);
+    } else if (brandKey === "all" || action === "filters") {
+      const categories = brandKey === "all" && !stores;
+      showSheet(categories ? "brands" : "filters", categories ? L("全部品类", "Categories") : L("筛选", "Filters"));
+      if (stores) setShopBrandMenuOpen(brandKey === "all");
+    } else if (action === "close" || action === "done") {
+      dialog.close();
+      if (action === "done") showResults();
+    } else if (action === "shop" || action === "product") {
+      if (action !== state.mode) document.querySelector("#" + action + "Tab").click();
+      window.scrollTo(0, 0);
+    } else if (action === "compare" || action === "favorites") {
+      openWorkbenchModal(action);
+    } else if (action === "sort" || action === "default") {
+      // 店铺接口固定按推荐排名返回，快捷操作仅改变收录商品和对接码条件。
+      if (!stores) changeSort(action === "default" ? "relevance" : "price-asc");
+      else if (action === "sort") els.shopOnlyInStockInput.click();
+      else {
+        state.shopOnlyInStock = false;
+        state.shopHasIntegrationCode = false;
+        syncControlsFromState();
+        syncStateToUrl();
+        fetchShops(false);
+      }
+      if (stores) showResults();
+    } else if (action === "stock") {
+      (stores ? els.shopHasIntegrationCodeInput : els.hideLastSyncOutOfStockInput).click();
+      showResults();
+    } else if (action === "ai") {
+      event.stopPropagation();
+      document.querySelector("#aiAssistantToggle").click();
+    } else if (action === "menu") {
+      menu();
+    } else if (action === "more") {
+      fetchFullOffersForGroup(offerKey);
+    }
+  });
+
+  // 仅标题栏响应下拉关闭，滚动长报价列表不会误关面板。
+  const handle = dialog.querySelector("header");
+  let dragStart;
+  handle.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.target.closest("button")) return;
+    handle.setPointerCapture(event.pointerId);
+    dragStart = event.clientY;
+  });
+  handle.addEventListener("pointerup", (event) => {
+    if (!handle.hasPointerCapture(event.pointerId)) return;
+    if (event.clientY - dragStart >= 60) dialog.close();
+  });
+  handle.addEventListener("lostpointercapture", () => { dragStart = undefined; });
+
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) {
+      const bounds = dialog.getBoundingClientRect();
+      if (event.clientY < bounds.top || event.clientX < bounds.left || event.clientX > bounds.right) dialog.close();
+    }
+    if (event.target.closest("[data-group]")) {
+      dialog.close();
+      window.scrollTo(0, 0);
+    }
+  });
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    offerKey = null;
+    setShopBrandMenuOpen(false);
+  });
+
+  // 记录原位置以便横竖屏或窗口变化时还原桌面，保留输入值和监听器。
+  function move(node, target) {
+    const slot = document.createComment("desktop");
+    node.before(slot);
+    locations.set(node, slot);
+    target.append(node);
+  }
+
+  function mount() {
+    desktop.before(root);
+    desktop.hidden = true;
+    document.body.classList.add("phone");
+    window.prismPhone = { product, shop, sync, openOffers, refreshOffers, placeSponsor, showResults };
+    move(search, find(".ph-search"));
+    move(els.brandRail, find(".ph-options"));
+    move(controls, find(".ph-options"));
+    move(els.filterNoticeBar, find(".ph-feed"));
+    move(els.requestMessage, find(".ph-feed"));
+    move(els.resultStatus, find(".ph-feed"));
+    move(els.productView, find(".ph-feed"));
+    move(els.shopView, find(".ph-feed"));
+    move(document.querySelector(".site-footer"), find(".ph-feed"));
+    renderFilterControls();
+    sync();
+    placeSponsor();
+  }
+
+  function unmount() {
+    if (dialog.open) dialog.close();
+    window.prismPhone = null;
+    for (const [node, slot] of locations) slot.replaceWith(node);
+    locations.clear();
+    root.remove();
+    desktop.hidden = false;
+    els.moreFiltersPanel.hidden = true;
+    document.body.classList.remove("phone");
+    els.searchInput.placeholder = state.mode === "shop" ? L("搜索店铺、类别或网址…", "Search shops or URLs…")
+      : L("搜索 ChatGPT Plus、Claude Pro、Codex、美区，或输入店铺名称…", "Search products or stores…");
+  }
+
+  function layout() {
+    if (phoneLayout.matches) mount();
+    else if (root.isConnected) unmount();
+    else return;
+    if (state.allItems.length) renderProducts();
+    if (state.shopsData.length) renderShops();
+    updateResultStatus();
+    resize();
+  }
+
+  const viewport = window.visualViewport;
+  function resize() {
+    if (!root.isConnected || !viewport || viewport.scale !== 1) return;
+    const dock = document.querySelector(".quick-dock");
+    dock.style.setProperty("--keyboard-offset", Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px");
+    dock.style.setProperty("--visible-height", viewport.height + "px");
+  }
+  viewport?.addEventListener("resize", resize);
+  viewport?.addEventListener("scroll", () => {
+    if (!document.querySelector("#aiAssistantPanel").hidden) resize();
+  });
+  phoneLayout.addEventListener("change", layout);
+  layout();
+})();
