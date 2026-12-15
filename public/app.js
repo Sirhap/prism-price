@@ -3904,19 +3904,20 @@ document.addEventListener("keydown", (event) => {
   const open = document.querySelector('#submitShopBtn');
   const form = document.querySelector('#submitShopForm');
   const input = document.querySelector('#submitShopUrl');
+  const kind = document.querySelector('#submitShopKind');
   const result = document.querySelector('#submitShopResult');
   const integrationCode = document.querySelector('#submitIntegrationCode');
   const next = document.querySelector('#submitShopNext');
   const back = document.querySelector('#confirmShopBack');
   const close = document.querySelector('#closeSubmitShop');
   const preview = document.querySelector('#previewShopNetwork');
-  if (!dialog || !open || !form || !input || !result || !next || !back || !close || !preview) return;
+  if (!dialog || !open || !form || !input || !kind || !result || !next || !back || !close || !preview) return;
   let confirmedUrl = ''; let submittedShopId = '';
   const reset = () => {
     confirmedUrl = ''; submittedShopId = ''; input.readOnly = false; input.hidden = false;
     back.hidden = true; next.hidden = false; next.textContent = L('确认', 'Submit'); result.textContent = ''; preview.hidden = true;
   };
-  open.addEventListener('click', () => { form.reset(); reset(); dialog.showModal(); input.focus(); });
+  open.addEventListener('click', () => { form.reset(); reset(); dialog.showModal(); kind.focus(); });
   close.addEventListener('click', () => dialog.close());
   back.addEventListener('click', () => { reset(); input.focus(); });
   async function syncSubmittedShop() {
@@ -3950,15 +3951,25 @@ document.addEventListener("keydown", (event) => {
     catch { result.textContent = L('请输入有效的店铺网址', 'Please enter a valid shop URL'); return; }
     next.disabled = true; back.disabled = true; result.textContent = L('正在提交…', 'Submitting...');
     try {
-      const response = await fetch('/api/shops/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shopUrl: confirmedUrl, integrationCode: integrationCode?.value.trim() || "" }) });
+      const response = await fetch('/api/shops/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shopUrl: confirmedUrl, shopKind: kind.value, integrationCode: integrationCode?.value.trim() || "" }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || L('提交失败', 'Submission failed'));
       submittedShopId = data.shopId || '';
       next.hidden = true; back.hidden = true; preview.hidden = true;
       if (data.existing) { result.textContent = L('该店铺已收录，无需重复添加。', 'This shop is already indexed.'); return; }
       if (state.mode === 'shop') fetchShops(false);
-      if (submittedShopId && browserRefreshSupported(confirmedUrl)) {
+      if (data.shopKind === 'self_hosted') {
+        if (data.feedStatus === 'verified') {
+          result.textContent = L('已通过 bigejia.v1 校验，已同步 ' + data.itemCount + ' 件商品。', 'bigejia.v1 verified. Products synced: ' + data.itemCount);
+        } else if (data.feedStatus === 'invalid') {
+          result.textContent = L('已收录。报价源校验未通过，暂不同步商品。', 'Listed. Feed validation failed; no products synced.');
+        } else {
+          result.textContent = L('已收录，等待站方配置并验证 bigejia.v1 报价源。', 'Listed. Awaiting configuration and verification of a bigejia.v1 feed.');
+        }
+      } else if (submittedShopId && browserRefreshSupported(confirmedUrl)) {
         await syncSubmittedShop();
+      } else if (data.feedStatus === 'configured') {
+        result.textContent = L('已收录，等待服务器同步报价。', 'Listed. Awaiting server-side sync.');
       } else {
         result.textContent = L('店铺已收录，暂不支持自动同步。', 'Shop added. Automatic sync is not yet supported for this URL.');
       }

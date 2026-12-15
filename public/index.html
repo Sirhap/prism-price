@@ -33,12 +33,12 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=brands-1" />
+    <link rel="stylesheet" href="/styles.css?v=shop-feeds-1" />
     <link rel="stylesheet" href="/phone.css?v=tools-2" />
     <link rel="stylesheet" href="/kun-pet.css?v=pet-2" />
-    <script src="/i18n.js?v=phone-1" defer></script>
+    <script src="/i18n.js?v=shop-feeds-1" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
-    <script src="/app.js?v=top-ad-1" defer></script>
+    <script src="/app.js?v=shop-feeds-1" defer></script>
   </head>
   <body>
     <!-- 极光与透视晶格背景层 -->
@@ -504,11 +504,17 @@
       <form id="submitShopForm">
         <div class="submit-shop-heading"><h2 id="submitShopTitle" data-i18n="home.submitTitle">添加收录店铺</h2><button type="button" id="closeSubmitShop" aria-label="关闭" data-i18n-aria="home.profileCloseAria">×</button></div>
         <p data-i18n="home.submitDesc">填写公开的卡网商家或第三方店铺网址，提交后将加入店铺列表。</p>
+        <label for="submitShopKind" data-i18n="home.submitKind">店铺类型</label>
+        <select id="submitShopKind" required aria-describedby="submitTypeHint">
+          <option value="" data-i18n="home.submitKindChoose">请选择店铺类型</option>
+          <option value="platform" data-i18n="home.submitPlatform">平台店铺（联动小铺、云猫、16688）</option>
+          <option value="self_hosted" data-i18n="home.submitIndependent">第三方自建站</option>
+        </select>
         <label for="submitShopUrl" data-i18n="home.submitUrlLabel">店铺网址</label>
         <input id="submitShopUrl" type="url" placeholder="https://example.com/shop/…" required maxlength="2048" />
         <label for="submitIntegrationCode" data-i18n="home.submitCodeLabel">分销码 / 对接码（选填）</label>
         <input id="submitIntegrationCode" type="text" maxlength="128" placeholder="例如：Lucky plus" data-i18n-placeholder="home.submitCodePlaceholder" autocomplete="off" />
-        <p class="submit-shop-hint" data-i18n="home.submitHint">支持的平台提交后自动同步，其他店铺可能需要人工适配。</p>
+        <p class="submit-shop-hint" id="submitTypeHint" data-i18n="home.submitHint">第三方自建站可先收录。仅在站方配置并验证 bigejia.v1 报价源后，才会同步商品。</p>
         <p id="submitShopResult" role="status" aria-live="polite"></p>
         <button type="button" id="previewShopNetwork" class="btn btn-secondary" data-i18n="home.submitPreviewRetry" hidden>重试同步</button>
         <div class="submit-shop-actions"><button type="button" id="confirmShopBack" data-i18n="home.submitBack" hidden>返回修改</button><button class="btn btn-primary" id="submitShopNext" type="submit" data-i18n="home.submitConfirm">确认</button></div>

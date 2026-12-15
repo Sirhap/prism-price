@@ -8,6 +8,8 @@ import {
 } from "./shopSystems";
 import type { AdapterType, RawOfferItem, RawShopSnapshot, ShopRecord, SyncRunSummary, SyncShopOutcome } from "../types";
 import { resolveAdapter } from "./adapters";
+import { isSelfHostedSubmission } from "./submittedShopUrl";
+import { createStructuredFeeds } from "./adapters/structuredFeed";
 import { market16688Adapter } from "./adapters/market16688Adapter";
 import { confirmMissingMarket16688Offers, isMarket16688OfferKey, market16688ShopKey, normalizeMarket16688Url, type Market16688OfferVersion } from "../shared/market16688.mjs";
 import { ldxpShopKey, type LdxpOfferVersion } from "../shared/missingOffers.mjs";
@@ -135,7 +137,7 @@ export function computeStaleDays(lastSyncedAt: string | null, fallbackDays = 0):
 }
 
 /**
- * 执行一轮云端切片轮询同步（跳过 manual 与 push_ingest，专为 Cloudflare Workers Free 设计）
+ * 执行一轮云端切片轮询同步（只允许明确配置了报价源的 push_ingest 门店加入主动轮询）
  */
 export async function runSyncBatch(
   env: Env,
@@ -150,16 +152,18 @@ export async function runSyncBatch(
   const batchSize = Math.min(Math.max(Number(env.SYNC_BATCH_SIZE) || 3, 1), 10);
   const nowIso = new Date().toISOString();
 
+  const feeds = createStructuredFeeds();
   const shopsQuery = targetShopId
     ? env.DB.prepare("SELECT * FROM shops WHERE id = ? LIMIT 1").bind(targetShopId)
     : env.DB.prepare(
         `SELECT * FROM shops
          WHERE sync_supported = 1
-           AND adapter_type NOT IN ('manual', 'push_ingest')
+           AND adapter_type != 'manual'
+           AND (adapter_type != 'push_ingest' OR rtrim(shop_url, '/') IN (SELECT value FROM json_each(?)))
            AND next_sync_at <= ?
          ORDER BY next_sync_at ASC
          LIMIT ?`,
-      ).bind(nowIso, batchSize);
+      ).bind(JSON.stringify(feeds.shopUrls), nowIso, batchSize);
 
   const { results: dueShops } = await shopsQuery.all<ShopRecord>();
   const targets = dueShops || [];
@@ -174,13 +178,17 @@ export async function runSyncBatch(
   for (const shop of targets) {
     const shopStart = Date.now();
     const is16688 = Boolean(market16688ShopKey(shop.shop_url));
+    const binding = feeds.resolve(shop.shop_url);
+    const restricted = isSelfHostedSubmission(shop.id, shop.shop_url);
+    const blocked = restricted && binding?.source.format !== "bigejia.v1";
     const adapter = targetShopId && is16688 ? market16688Adapter : resolveAdapter(shop.adapter_type);
-    if (!adapter) {
+    if (blocked || (!binding && !adapter)) {
       outcomes.push({
         shopId: shop.id,
         shopName: shop.shop_name,
         adapterType: shop.adapter_type,
         status: "skipped",
+        ...(blocked ? { error: "第三方自建站须配置并通过 bigejia.v1 校验" } : {}),
         itemCount: 0,
         estimatedWrites: 0,
         durationMs: Date.now() - shopStart,
@@ -189,10 +197,24 @@ export async function runSyncBatch(
     }
 
     try {
-      const snapshot = await adapter.fetchSnapshot(shop, env);
-      const observedItemKeys = is16688 ? new Set(snapshot.items.map((item) => item.itemKey)) : undefined;
+      const feed = binding ? await feeds.fetchSnapshot(shop, binding) : undefined;
+      const snapshot = feed?.snapshot ?? await adapter!.fetchSnapshot(shop, env);
+      const observedItemKeys = feed || is16688 ? new Set(snapshot.items.map((item) => item.itemKey)) : undefined;
       let verification: SyncShopOutcome["market16688Verification"];
-      if (observedItemKeys) {
+      if (feed && observedItemKeys) {
+        // Neither a merchant feed nor its reduced fallback proves a missing item was delisted.
+        const previous = await readStoredOffers(env.DB, shop.id);
+        if (feed.format === "bigejia.v1" && binding?.source.format === "items.v2") {
+          const byKey = new Map(previous.map(item => [item.itemKey, item]));
+          for (const item of snapshot.items) {
+            const old = byKey.get(item.itemKey);
+            if (!old) continue;
+            item.shopCategory ||= old.shopCategory;
+            if (old.rawName.startsWith(item.rawName + "【")) item.rawName = old.rawName;
+          }
+        }
+        mergePartialOffers(snapshot, previous, observedItemKeys);
+      } else if (observedItemKeys) {
         const previous = await readStoredOffers(env.DB, shop.id);
         const candidates = previous.filter(offer =>
           isMarket16688OfferKey(offer.itemKey) && !observedItemKeys.has(offer.itemKey) &&
@@ -215,7 +237,7 @@ export async function runSyncBatch(
       const res = await persistShopSnapshot(env.DB, shop, snapshot, new Date().toISOString(), {
         hasDescriptionColumn: cols.description,
         observedItemKeys,
-        productDetailBudget: detailBudget,
+        productDetailBudget: feed ? undefined : detailBudget,
       });
 
       if (verification?.interrupted) {
@@ -237,6 +259,7 @@ export async function runSyncBatch(
         durationMs: Date.now() - shopStart,
         contentHash: res.contentHash.slice(0, 12),
         ...(res.descriptionUpdated ? { descriptionUpdated: true } : {}),
+        ...(feed ? { feedFormat: feed.format, supplementalFormat: feed.supplementalFormat, observedCount: observedItemKeys?.size } : {}),
         ...(verification ? { market16688Verification: verification } : {}),
         ...(verification?.interrupted ? { error: "16688 详情复核中断，未确认的旧报价保留" } : {}),
       });
@@ -351,6 +374,15 @@ export async function ingestPushedSnapshots(
       .bind(shopId)
       .first<ShopRecord>();
 
+    if (isSelfHostedSubmission(shopId, shop?.shop_url ?? shopUrl)) {
+      failedCount++;
+      outcomes.push({
+        shopId, shopName: shop?.shop_name || shopId, adapterType: shop?.adapter_type || "manual",
+        status: "failed", itemCount: shop?.product_count || 0, estimatedWrites: 0, durationMs: Date.now() - shopStart,
+        error: "第三方自建站仅允许通过已验证的 bigejia.v1 报价源同步",
+      });
+      continue;
+    }
     const missingOffers = entry.confirmedMissingOffers;
     const ldxpIdentity = missingOffers?.length ? ldxpShopKey(shopUrl) : "";
     const marketIdentity = missingOffers?.length ? market16688ShopKey(shopUrl) : "";

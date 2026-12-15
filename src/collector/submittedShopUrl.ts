@@ -1,3 +1,4 @@
+import { inferShopSystem } from "./shopSystems";
 import { MARKET16688_HOST, MARKET16688_HOSTS } from "../shared/market16688.mjs";
 
 /** Normalize public storefront URLs without fetching the submitted destination. */
@@ -21,4 +22,13 @@ export function normalizeSubmittedShopUrl(input: unknown): string | null {
   const match = url.pathname.match(/^\/shop\/([a-zA-Z0-9_-]{1,100})\/?$/);
   if (!match) return null;
   return `https://${canonicalHost}/shop/${match[1]}`;
+}
+
+/** New self-hosted submissions keep this marker even if an admin later changes their adapter.
+ * Older public records use the submitted- namespace and are identified by the original URL.
+ * Do not infer this restriction from the editable system_type label of legacy admin imports.
+ */
+export function isSelfHostedSubmission(id: string, shopUrl: string): boolean {
+  return id.startsWith("submitted-third-") ||
+    (id.startsWith("submitted-") && inferShopSystem(shopUrl) === "unknown");
 }

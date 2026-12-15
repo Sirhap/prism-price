@@ -1,5 +1,5 @@
 import { normalizeStoredStockStatus, observedStockBand } from "../../public/stock-observation.mjs";
-import { normalizeSubmittedShopUrl } from "../collector/submittedShopUrl";
+import { isSelfHostedSubmission, normalizeSubmittedShopUrl } from "../collector/submittedShopUrl";
 import { authenticated as adminAuthenticated, getIngestHash, handleAdminRoute, matchesIngestSecret, settings as adminSettings } from "./admin";
 import { cachedQuery, cachedShopCount, canCacheQuery, catalogVersion, catalogIndexes } from "../cache/queryCache";
 import {
@@ -24,6 +24,7 @@ import {
   shopReadSource,
 } from "../collector/shopSystems";
 import { resolveAdapter } from "../collector/adapters";
+import { createStructuredFeeds } from "../collector/adapters/structuredFeed";
 import { assertSafePublicUrl, normalizeDescription } from "../collector/adapters/fetcher";
 import {
   PRODUCT_PLAN_SET,
@@ -778,7 +779,7 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
         ldxpRemovalSupport: true,
         stockObservationSupport: await hasStockObservations(env.DB),
         syncTimestampSupport: true,
-        shops: (results || []).map((s) => {
+        shops: (results || []).filter(s => !isSelfHostedSubmission(s.id, s.shop_url)).map((s) => {
           const systemType = inferShopSystem(s.shop_url, s.canonical_url) !== "unknown" ? inferShopSystem(s.shop_url, s.canonical_url) : (normalizeShopSystem(s.system_type) ?? "unknown");
           return {
             id: s.id,
@@ -1186,8 +1187,8 @@ async function handlePublicShopSubmission(request: Request, env: Env): Promise<R
   if (Number(request.headers.get("Content-Length") || 0) > 4096) return Response.json({ error: "提交内容过长" }, { status: 413 });
   const raw = await request.text();
   if (raw.length > 4096) return Response.json({ error: "提交内容过长" }, { status: 413 });
-  let data: { shopUrl?: unknown; integrationCode?: unknown };
-  try { data = JSON.parse(raw) as { shopUrl?: unknown; integrationCode?: unknown }; } catch { return Response.json({ error: "请求格式不正确" }, { status: 400 }); }
+  let data: { shopUrl?: unknown; integrationCode?: unknown; shopKind?: unknown };
+  try { data = JSON.parse(raw); } catch { return Response.json({ error: "请求格式不正确" }, { status: 400 }); }
   const canonical = normalizeSubmittedShopUrl(data?.shopUrl);
   if (!canonical) return Response.json({ error: "请输入有效的公网店铺网址" }, { status: 400 });
   const integrationCode = typeof data.integrationCode === 'string' ? data.integrationCode.trim() : '';
@@ -1195,8 +1196,14 @@ async function handlePublicShopSubmission(request: Request, env: Env): Promise<R
   if (integrationCode && (integrationCode.length > 128 || !/^[A-Za-z0-9][A-Za-z0-9_-]*(?:[ \t]+[A-Za-z0-9][A-Za-z0-9_-]*)*$/.test(integrationCode))) return Response.json({error:'对接码只能包含字母、数字、空格、下划线和连字符'}, {status:400});
   const url = new URL(canonical);
   const known = ['wzyp.cn', 'catfk.com', MARKET16688_HOST].includes(url.hostname);
+  const shopKind = known ? "platform" : "self_hosted";
+  if (data.shopKind !== undefined && data.shopKind !== shopKind) {
+    return Response.json({ error: known ? "此地址属于已支持的平台，请选择平台店铺" : "非平台域名请选择第三方自建站" }, { status: 400 });
+  }
+  const feeds = createStructuredFeeds();
+  const binding = feeds.resolve(canonical);
   const token = known ? url.pathname.split('/')[2] : '';
-  const browserSupported = ['wzyp.cn', 'catfk.com'].includes(url.hostname);
+  const platformSync = known && (url.hostname !== MARKET16688_HOST || !!binding);
   const aliases = new Set([canonical.toLowerCase()]);
   const hostAliases: Record<string,readonly string[]> = {
     'wzyp.cn': ['pay.ldxp.cn'], 'catfk.com': ['www.catfk.com'], [MARKET16688_HOST]: MARKET16688_HOSTS,
@@ -1208,15 +1215,33 @@ async function handlePublicShopSubmission(request: Request, env: Env): Promise<R
   if (existing) return Response.json({ ok: true, existing: true, shopId: existing.id });
   const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)))).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 24);
-  const id = `submitted-${digest}`;
+  const id = (known ? "submitted-" : "submitted-third-") + digest;
   const now = new Date().toISOString();
   const result = await env.DB.prepare("INSERT OR IGNORE INTO shops (id,shop_name,shop_url,canonical_url,adapter_type,sync_supported,sync_state,next_sync_at,updated_at,submitted_integration_code) SELECT ?,?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM shops WHERE id LIKE 'submitted-%' AND updated_at >= ?) < 30")
-    .bind(id, token ? `店铺 ${token}` : url.hostname, canonical, canonical, browserSupported ? 'push_ingest' : 'manual', browserSupported ? 1 : 0, browserSupported ? 'pending' : 'manual', now, now, integrationCode, dayStart.toISOString()).run();
+    .bind(id, token ? `店铺 ${token}` : url.hostname, canonical, canonical, platformSync ? 'push_ingest' : 'manual', platformSync ? 1 : 0, platformSync ? 'pending' : 'manual', now, now, integrationCode, dayStart.toISOString()).run();
   if (!result.meta.changes) {
     const duplicate = await env.DB.prepare("SELECT id FROM shops WHERE id = ? OR lower(rtrim(canonical_url, '/')) = ? LIMIT 1").bind(id, canonical.toLowerCase()).first<{id: string}>();
     return duplicate ? Response.json({ ok: true, existing: true, shopId: duplicate.id }) : Response.json({ error: "今日提交数量已满，请稍后再试" }, { status: 429 });
   }
-  return Response.json({ ok: true, existing: false, shopId: id }, { status: 201 });
+  const receipt = { ok: true, existing: false, shopId: id, shopKind };
+  if (!known) {
+    // No arbitrary discovery: a new site stays manual until a reviewed, same-origin feed passes.
+    if (binding?.source.format !== "bigejia.v1") {
+      return Response.json({ ...receipt, feedStatus: "unconfigured" }, { status: 201 });
+    }
+    const shop = await env.DB.prepare("SELECT * FROM shops WHERE id = ?").bind(id).first<ShopRecord>();
+    if (!shop) return Response.json({ error: "店铺记录已变更，请刷新" }, { status: 409 });
+    const feed = await feeds.fetchSnapshot(shop, binding).catch(() => null);
+    if (!feed) return Response.json({ ...receipt, feedStatus: "invalid" }, { status: 201 });
+    // Only a newly inserted record can reach this point. Repeated submissions do not trigger requests.
+    const saved = await persistShopSnapshot(env.DB, shop, feed.snapshot, new Date().toISOString(), {
+      observedItemKeys: new Set(feed.snapshot.items.map(item => item.itemKey)),
+    });
+    await env.DB.prepare("UPDATE shops SET sync_supported=1, adapter_type='push_ingest' WHERE id=? AND shop_url=?")
+      .bind(id, canonical).run();
+    return Response.json({ ...receipt, feedStatus: "verified", itemCount: saved.itemCount }, { status: 201 });
+  }
+  return Response.json({ ...receipt, ...(binding ? { feedStatus: "configured" } : {}) }, { status: 201 });
 }
 
 const browserSyncInFlight = new Set<string>();
@@ -1238,6 +1263,9 @@ async function handleBrowserShopSync(request: Request, env: Env): Promise<Respon
   try {
     const shop = await env.DB.prepare('SELECT * FROM shops WHERE id = ? LIMIT 1').bind(id).first<ShopRecord>();
     if (!shop) return Response.json({ error: '店铺不存在' }, { status: 404 });
+    if (isSelfHostedSubmission(shop.id, shop.shop_url)) {
+      return Response.json({ error: "第三方自建站仅允许通过已验证的 bigejia.v1 报价源同步" }, { status: 400 });
+    }
     let source: URL;
     try { source = new URL(shop.shop_url); } catch { return Response.json({ error: '店铺地址无效' }, { status: 400 }); }
     if (!['wzyp.cn', 'pay.ldxp.cn', 'catfk.com', 'www.catfk.com'].includes(source.hostname.toLowerCase()) || !/^\/shop\/[a-zA-Z0-9_-]+\/?$/.test(source.pathname)) return Response.json({ error: '该店铺暂不支持浏览器同步' }, { status: 400 });
@@ -1572,8 +1600,10 @@ async function handleAdminProbeShop(request: Request, env: Env): Promise<Respons
     return Response.json({ error: `不支持的适配器类型: ${requestedAdapter}` }, { status: 400 });
   }
 
+  const feeds = createStructuredFeeds();
+  const binding = feeds.resolve(shopUrl);
   const adapter = resolveAdapter(requestedAdapter);
-  if (!adapter) {
+  if (!adapter && !binding) {
     return Response.json(
       { error: `适配器 ${requestedAdapter} 不支持自动抓取试采（仅支持主动抓取类适配器）` },
       { status: 400 },
@@ -1609,7 +1639,8 @@ async function handleAdminProbeShop(request: Request, env: Env): Promise<Respons
   };
 
   try {
-    const snapshot = await adapter.fetchSnapshot(virtualShop, env);
+    const feed = binding ? await feeds.fetchSnapshot(virtualShop, binding) : undefined;
+    const snapshot = feed?.snapshot ?? await adapter!.fetchSnapshot(virtualShop, env);
     const validRawItems = snapshot.items.filter(
       (item) => !isNonSalePlaceholderItem(item.rawName, item.shopCategory, item.price),
     );
@@ -1622,6 +1653,7 @@ async function handleAdminProbeShop(request: Request, env: Env): Promise<Respons
         attrType: normalized.attrType,
         attrPlan: normalized.attrPlan,
         attrDuration: normalized.attrDuration,
+        ...(feed ? { attrWarranty: normalized.attrWarranty, warrantyText: extractWarrantyText(item.rawName), stockCount: item.stockCount } : {}),
         price: normalized.price,
         stockStatus: normalized.stockStatus,
       };
@@ -1632,6 +1664,7 @@ async function handleAdminProbeShop(request: Request, env: Env): Promise<Respons
       ok: true,
       dryRun: true,
       adapterType: requestedAdapter,
+      ...(feed ? { feedFormat: feed.format, supplementalFormat: feed.supplementalFormat, partial: true } : {}),
       systemType,
       systemTypeLabel: SHOP_SYSTEMS[systemType],
       shopName: snapshot.shopName,

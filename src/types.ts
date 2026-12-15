@@ -166,6 +166,10 @@ export interface SyncShopOutcome {
   contentHash?: string;
   /** 当商品摘要命中跳过但简介增量更新时为 true */
   descriptionUpdated?: boolean;
+  /** Structured feed metadata. The merged itemCount can include unobserved rows. */
+  feedFormat?: "items.v2" | "bigejia.v1";
+  supplementalFormat?: import("./config/structuredFeeds").SupplementalSource["format"];
+  observedCount?: number;
   /** 16688 服务端分批复核的进度。中断时保留未确认报价。 */
   market16688Verification?: { nextCursor?: string; interrupted?: true };
   error?: string;
