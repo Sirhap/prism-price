@@ -30,6 +30,10 @@ export interface StructuredFeed {
   source: ItemsSource | BigejiaSource;
   /** Same-origin optional catalog. Only read after the primary bigejia.v1 has passed. */
   supplement?: SupplementalSource;
+  /** Advertise server pulls to the authenticated local-sync client. */
+  collectorManaged?: true;
+  /** Enable only after the routine collector has proved it uses the server pull. */
+  collectorAuthoritative?: true;
 }
 
 const itemsUrl = "https://compare.mengzeshop.com/api/items";
@@ -38,6 +42,7 @@ export const structuredFeeds: readonly StructuredFeed[] = [
   {
     shopUrls: ["https://wzyp.cn/shop/mengze", "https://pay.ldxp.cn/shop/mengze"],
     productBase: "https://wzyp.cn/item/",
+    collectorManaged: true,
     source: {
       format: "items.v2", url: itemsUrl, shopId: "liandong", shopCode: "mengze",
       fallback: {
@@ -50,6 +55,14 @@ export const structuredFeeds: readonly StructuredFeed[] = [
     shopUrls: MARKET16688_HOSTS
       .flatMap(host => [`https://${host}/shop/MENGZE`, `https://${host}/shop/S528762`]) as [string, ...string[]],
     productBase: "https://www.16688.com.cn/goods/",
+    collectorManaged: true,
     source: { format: "items.v2", url: itemsUrl, shopId: "16688", shopCode: "S528762" },
   },
 ];
+
+/** Exact aliases only, never a host-wide match or an editable system label. */
+export function collectorFeedFor(shopUrl: string) {
+  const normalized = shopUrl.replace(/\/+$/, "");
+  return structuredFeeds.find(feed => feed.collectorManaged &&
+    feed.shopUrls.some(url => url.replace(/\/+$/, "") === normalized));
+}

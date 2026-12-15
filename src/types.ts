@@ -170,6 +170,7 @@ export interface SyncShopOutcome {
   feedFormat?: "items.v2" | "bigejia.v1";
   supplementalFormat?: import("./config/structuredFeeds").SupplementalSource["format"];
   observedCount?: number;
+  collectorPath?: "structured-v1";
   /** 16688 服务端分批复核的进度。中断时保留未确认报价。 */
   market16688Verification?: { nextCursor?: string; interrupted?: true };
   error?: string;

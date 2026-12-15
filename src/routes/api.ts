@@ -24,6 +24,7 @@ import {
   shopReadSource,
 } from "../collector/shopSystems";
 import { resolveAdapter } from "../collector/adapters";
+import { collectorFeedFor } from "../config/structuredFeeds";
 import { createStructuredFeeds } from "../collector/adapters/structuredFeed";
 import { assertSafePublicUrl, normalizeDescription } from "../collector/adapters/fetcher";
 import {
@@ -759,6 +760,8 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
 
   const fieldsMode = (url.searchParams.get("fields") || "").trim();
   if (fieldsMode === "sync") {
+    // Old clients never receive an instruction they cannot understand.
+    const collectorCapability = url.searchParams.get("collector") === "structured-v1";
     const shopClosureGraceSupport = await hasShopClosureGrace(env.DB);
     const closedSinceField = shopClosureGraceSupport ? "closed_since_at" : "NULL AS closed_since_at";
     const { results } = await env.DB.prepare(
@@ -787,6 +790,7 @@ export async function handleGetShops(url: URL, env: Env): Promise<Response> {
             shopUrl: s.shop_url,
             canonicalUrl: s.canonical_url,
             adapterType: s.adapter_type,
+            ...(collectorCapability && collectorFeedFor(s.shop_url) ? { collectionMode: "structured_feed" } : {}),
             systemType,
             systemTypeLabel: SHOP_SYSTEMS[systemType],
             description: typeof s.description === "string" ? s.description : "",
@@ -1263,6 +1267,9 @@ async function handleBrowserShopSync(request: Request, env: Env): Promise<Respon
   try {
     const shop = await env.DB.prepare('SELECT * FROM shops WHERE id = ? LIMIT 1').bind(id).first<ShopRecord>();
     if (!shop) return Response.json({ error: '店铺不存在' }, { status: 404 });
+    if (collectorFeedFor(shop.shop_url)?.collectorAuthoritative || collectorFeedFor(shop.canonical_url)?.collectorAuthoritative) {
+      return Response.json({ error: "该店铺由服务器报价源同步，不接受浏览器回传" }, { status: 409 });
+    }
     if (isSelfHostedSubmission(shop.id, shop.shop_url)) {
       return Response.json({ error: "第三方自建站仅允许通过已验证的 bigejia.v1 报价源同步" }, { status: 400 });
     }
@@ -1322,8 +1329,11 @@ async function handleShopClosure(shopId: string, request: Request, env: Env): Pr
     return Response.json({ error: "打烊观察尚未启用" }, { status: 503 });
   }
 
-  const shop = await env.DB.prepare("SELECT shop_url FROM shops WHERE id = ?").bind(shopId).first<{ shop_url: string }>();
+  const shop = await env.DB.prepare("SELECT shop_url, canonical_url FROM shops WHERE id = ?").bind(shopId).first<Pick<ShopRecord, "shop_url" | "canonical_url">>();
   if (!shop) return Response.json({ error: "店铺不存在" }, { status: 404 });
+  if ([shop.shop_url, shop.canonical_url].some(url => collectorFeedFor(url)?.collectorAuthoritative)) {
+    return Response.json({ error: "该店铺由服务器报价源同步，不接受旧采集关店状态" }, { status: 409 });
+  }
   if (shop.shop_url !== body.shopUrl &&
       (!market16688ShopKey(shop.shop_url) || market16688ShopKey(shop.shop_url) !== market16688ShopKey(body.shopUrl))) {
     return Response.json({ error: "店铺源站地址已改变，请刷新同步清单" }, { status: 409 });
@@ -1365,6 +1375,10 @@ async function handleAdminDeleteShop(shopId: string, request: Request, env: Env)
     return Response.json({ error: "缺少店铺 ID" }, { status: 400 });
   }
 
+  const shop = await env.DB.prepare("SELECT shop_url, canonical_url FROM shops WHERE id = ?").bind(cleanId).first<Pick<ShopRecord, "shop_url" | "canonical_url">>();
+  if (shop && [shop.shop_url, shop.canonical_url].some(url => collectorFeedFor(url)?.collectorAuthoritative)) {
+    return Response.json({ error: "请通过后台手动下架报价源门店" }, { status: 409 });
+  }
   const result = await deleteShopById(env.DB, cleanId);
   if (!result.deleted) {
     return Response.json({ error: "店铺不存在" }, { status: 404 });
@@ -1520,6 +1534,7 @@ async function handlePostIngest(request: Request, env: Env): Promise<Response> {
   return Response.json(summary);
 }
 
+const collectorRunsInFlight = new Set<string>();
 /**
  * POST /api/sync - 管理员手动触发服务端抓取批处理（带鉴权）
  */
@@ -1529,7 +1544,27 @@ async function handlePostSync(request: Request, env: Env): Promise<Response> {
     return Response.json({ error: auth.message }, { status: auth.status });
   }
 
-  const body = (await request.json().catch(() => ({}))) as { shopId?: string; market16688Cursor?: unknown } | null;
+  const body = (await request.json().catch(() => ({}))) as { shopId?: string; market16688Cursor?: unknown; source?: unknown } | null;
+  if (body?.source !== undefined) {
+    if (body.source !== "structured-v1" || typeof body.shopId !== "string" || !body.shopId.trim() ||
+        body.shopId.length > 128 || body.market16688Cursor !== undefined) {
+      return Response.json({ error: "结构化采集仅支持指定的一家店铺" }, { status: 400 });
+    }
+    const id = body.shopId.trim();
+    const shop = await env.DB.prepare("SELECT shop_url FROM shops WHERE id = ?").bind(id).first<{ shop_url: string }>();
+    if (!shop || !collectorFeedFor(shop.shop_url)) {
+      return Response.json({ error: "该店铺未配置采集器报价源" }, { status: 404 });
+    }
+    if (collectorRunsInFlight.has(id)) {
+      return Response.json({ error: "该店铺的结构化报价正在同步" }, { status: 409 });
+    }
+    collectorRunsInFlight.add(id);
+    try {
+      return Response.json(await runSyncBatch(env, "manual", id, undefined, true), { headers: { "Cache-Control": "no-store" } });
+    } finally {
+      collectorRunsInFlight.delete(id);
+    }
+  }
   const cursor = body?.market16688Cursor;
   if (cursor !== undefined && (typeof body?.shopId !== "string" || !body.shopId.trim() || !isMarket16688OfferKey(cursor))) {
     return Response.json({ error: "16688 复核续页需要有效的店铺 ID 和游标" }, { status: 400 });

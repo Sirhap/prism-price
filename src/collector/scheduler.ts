@@ -8,6 +8,7 @@ import {
 } from "./shopSystems";
 import type { AdapterType, RawOfferItem, RawShopSnapshot, ShopRecord, SyncRunSummary, SyncShopOutcome } from "../types";
 import { resolveAdapter } from "./adapters";
+import { collectorFeedFor } from "../config/structuredFeeds";
 import { isSelfHostedSubmission } from "./submittedShopUrl";
 import { createStructuredFeeds } from "./adapters/structuredFeed";
 import { market16688Adapter } from "./adapters/market16688Adapter";
@@ -144,10 +145,12 @@ export async function runSyncBatch(
   triggerSource: "cron" | "manual",
   targetShopId?: string,
   market16688Cursor?: string,
+  collectorOnly = false,
 ): Promise<SyncRunSummary> {
   const startedAt = Date.now();
+  if (collectorOnly && !targetShopId) throw new Error("采集器同步必须指定一家店铺");
   const cols = await getShopColumnCapabilities(env.DB);
-  await ensureSeedShops(env.DB, cols);
+  if (!collectorOnly) await ensureSeedShops(env.DB, cols);
 
   const batchSize = Math.min(Math.max(Number(env.SYNC_BATCH_SIZE) || 3, 1), 10);
   const nowIso = new Date().toISOString();
@@ -177,6 +180,7 @@ export async function runSyncBatch(
 
   for (const shop of targets) {
     const shopStart = Date.now();
+    if (collectorOnly && !collectorFeedFor(shop.shop_url)) continue;
     const is16688 = Boolean(market16688ShopKey(shop.shop_url));
     const binding = feeds.resolve(shop.shop_url);
     const restricted = isSelfHostedSubmission(shop.id, shop.shop_url);
@@ -260,6 +264,7 @@ export async function runSyncBatch(
         contentHash: res.contentHash.slice(0, 12),
         ...(res.descriptionUpdated ? { descriptionUpdated: true } : {}),
         ...(feed ? { feedFormat: feed.format, supplementalFormat: feed.supplementalFormat, observedCount: observedItemKeys?.size } : {}),
+        ...(collectorOnly && feed ? { collectorPath: "structured-v1" as const } : {}),
         ...(verification ? { market16688Verification: verification } : {}),
         ...(verification?.interrupted ? { error: "16688 详情复核中断，未确认的旧报价保留" } : {}),
       });
@@ -374,12 +379,14 @@ export async function ingestPushedSnapshots(
       .bind(shopId)
       .first<ShopRecord>();
 
-    if (isSelfHostedSubmission(shopId, shop?.shop_url ?? shopUrl)) {
+    const authoritative = [shopUrl, shop?.shop_url, shop?.canonical_url, entry.snapshot?.canonicalUrl]
+      .some(url => url && collectorFeedFor(url)?.collectorAuthoritative);
+    if (authoritative || isSelfHostedSubmission(shopId, shop?.shop_url ?? shopUrl)) {
       failedCount++;
       outcomes.push({
         shopId, shopName: shop?.shop_name || shopId, adapterType: shop?.adapter_type || "manual",
         status: "failed", itemCount: shop?.product_count || 0, estimatedWrites: 0, durationMs: Date.now() - shopStart,
-        error: "第三方自建站仅允许通过已验证的 bigejia.v1 报价源同步",
+        error: authoritative ? "该店铺由服务器报价源同步，拒绝旧采集结果" : "第三方自建站仅允许通过已验证的 bigejia.v1 报价源同步",
       });
       continue;
     }

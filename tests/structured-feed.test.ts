@@ -146,3 +146,58 @@ it("syncs registered push shops once, leaves other shops alone and preserves uns
   expect((await runSyncBatch(env, "manual", "a")).failedCount).toBe(1);
   expect(await env.DB.prepare("SELECT count(*) n FROM offers WHERE shop_id='a'").first("n")).toBe(2);
 });
+
+it("advertises only configured shops to capable collectors and writes each shop only through its exact authorized target", async () => {
+  const request = (value: unknown, secret = "test-ingest-secret") => SELF.fetch("https://test/api/sync", {
+    method: "POST", headers: { Authorization: "Bearer " + secret, "Content-Type": "application/json" },
+    body: JSON.stringify(value),
+  });
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => page([mainItem, otherItem]));
+  expect((await request({ source: "structured-v1", shopId: "c" })).status).toBe(404);
+  expect((await request({ source: "structured-v1", shopId: "a" }, "wrong")).status).toBe(401);
+  expect((await request({ source: "structured-v1" })).status).toBe(400);
+  expect(fetcher).not.toHaveBeenCalled();
+  const legacy = await (await SELF.fetch("https://test/api/shops?fields=sync")).json() as { shops: Record<string, unknown>[] };
+  expect(legacy.shops.find(s => s.id === "a")?.collectionMode).toBeUndefined();
+  const active = await (await SELF.fetch("https://test/api/shops?fields=sync&collector=structured-v1")).json() as { shops: Record<string, unknown>[] };
+  expect(active.shops.filter(s => s.collectionMode).map(s => s.id)).toEqual(["a", "b"]);
+  expect(await (await request({ source: "structured-v1", shopId: "a" })).json()).toMatchObject({
+    outcomes: [{ shopId: "a", collectorPath: "structured-v1", feedFormat: "items.v2", observedCount: 1 }],
+  });
+  fetcher.mockImplementation(async () => page([{ ...mainItem, shopId: "bad" }, { ...otherItem, price: 47 }]));
+  expect(await (await request({ source: "structured-v1", shopId: "b" })).json()).toMatchObject({ failedCount: 1 });
+  expect(await env.DB.prepare("SELECT price FROM offers WHERE id='b:abc'").first("price")).toBe(109.99);
+});
+
+it("staged ownership allows old collectors until armed; protected feeds reject stale app/browser writes and collector deletion", async () => {
+  const { collectorFeedFor } = await import("../src/config/structuredFeeds");
+  const binding = collectorFeedFor(main)!;
+  const token = { Authorization: "Bearer test-ingest-secret", "Content-Type": "application/json" };
+  const ask = (path: string, data?: object, method = "POST") => SELF.fetch("https://test" + path, {
+    method, headers: { ...token, Origin: "https://test" }, ...(data ? { body: JSON.stringify(data) } : {}),
+  });
+  expect(binding.collectorAuthoritative).toBeUndefined();
+  // Receiving a non-terminal legacy report proves compatibility while the old deployment is still active.
+  expect(await (await ask("/api/ingest", { shopId: "a", shopUrl: main, error: "old scraper temporarily unavailable" })).json())
+    .toMatchObject({ outcomes: [{ error: "old scraper temporarily unavailable" }] });
+  try {
+    binding.collectorAuthoritative = true;
+    const rejected = await ask("/api/ingest", { shops: [
+      { shopId: "a", shopUrl: main, error: "已被封禁" },
+      { shopId: "different-id", shopUrl: "https://pay.ldxp.cn/shop/mengze", error: "alias" },
+      { shopId: "c", shopUrl: "https://wzyp.cn/shop/other", error: "other remains compatible" },
+    ] });
+    expect(await rejected.json()).toMatchObject({ outcomes: [
+      { shopId: "a", error: "该店铺由服务器报价源同步，拒绝旧采集结果" },
+      { shopId: "different-id", error: "该店铺由服务器报价源同步，拒绝旧采集结果" },
+      { shopId: "c", error: "other remains compatible" },
+    ] });
+    expect((await ask("/api/shops/browser-sync", { shopId: "a", items: [{}] })).status).toBe(409);
+    expect((await ask("/api/admin/shops/a/closure", { shopUrl: main, state: "closed", allowDelete: true })).status).toBe(409);
+    expect((await ask("/api/admin/shops/a", undefined, "DELETE")).status).toBe(409);
+    expect(await env.DB.prepare("SELECT count(*) n FROM offers WHERE shop_id='a'").first("n")).toBe(2);
+    expect(await env.DB.prepare("SELECT id FROM shops WHERE id='different-id'").first()).toBeNull();
+  } finally {
+    delete binding.collectorAuthoritative;
+  }
+});

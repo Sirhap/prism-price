@@ -61,3 +61,10 @@
 1. 改配置后部署到目标环境，用现有管理员鉴权调用 `POST /api/admin/shops/probe`，请求体 `{"shopUrl":"https://shop.example"}`。确认返回 `dryRun: true`、预期的 `feedFormat`、可选的 `supplementalFormat` 与样例；未配置的通用试采成功不代表通过自建站协议。
 2. 对已收录店铺，管理员可用 `POST /api/sync` 和 `{"shopId":"站内店铺 ID"}` 定向同步。此前以手动模式收录的店铺若需轮询，验证后再用原有 `POST /api/admin/shops` 对同一规范 URL 明确设置 `adapterType: "push_ingest"`。定时任务仍受全局 `AUTO_SYNC_ENABLED` 开关控制，默认关闭。
 3. 回归：`npm run typecheck`、`npm test -- tests/structured-feed.test.ts tests/self-hosted-feed.test.ts`。测试使用模拟响应和本地 D1，不访问真实报价源或生产数据库。
+
+## 现有采集器分阶段切换
+
+- 更新 [ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit) 后沿用同一个同步密钥、命令、分片和定时方式。新客户在同步清单请求中带 `collector=structured-v1`。当前仅梦泽主店与 16688 Muse 分店带 `collectionMode: "structured_feed"`；其他店走原路径。
+- 这两家店在预览时调用既有只读试采接口；`--apply` 时只提交本店 ID，由目标站读取审核过的结构化报价源，不发送旧快照或复核删除。校验失败不落完成断点、不尝试旧源。
+- 先发布识别能力，保留旧采集；在真实采集机确认这两店的最近成功记录包含 `collectorPath: "structured-v1"` 后，才给对应绑定打开 `collectorAuthoritative`。开启后拒绝旧报价、浏览器回传、旧采集器的关店/删除请求；管理员仍能从后台明确下架。关闭该标记可回到迁移前的兼容模式，而不改其他店铺与定时器。
+- 欲验证是否仍有旧采集机，按店铺筛选同步记录并对照 `collectorPath`。单次定向验收不能替代真实例行采集机升级。
