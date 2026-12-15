@@ -33,12 +33,13 @@
         } catch {}
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=desktop-tools-1" />
-    <link rel="stylesheet" href="/phone.css?v=tools-2" />
+    <link rel="stylesheet" href="/styles.css?v=tools-tab-2" />
+    <link rel="stylesheet" href="/phone.css?v=tools-tab-2" />
     <link rel="stylesheet" href="/kun-pet.css?v=pet-2" />
-    <script src="/i18n.js?v=desktop-tools-1" defer></script>
+    <link rel="stylesheet" href="/desktop.css?v=desktop-a-1" media="(min-width: 1041px)" />
+    <script src="/i18n.js?v=tools-tab-2" defer></script>
     <script src="/select-picker.js?v=20261119-dropdowns" defer></script>
-    <script src="/app.js?v=desktop-tools-1" defer></script>
+    <script src="/app.js?v=tools-tab-2" defer></script>
   </head>
   <body>
     <!-- 极光与透视晶格背景层 -->
@@ -91,13 +92,6 @@
             <em id="workbenchBadge" class="nav-pill-badge" hidden>0</em>
           </button>
 
-          <button id="toolsOverviewBtn" class="nav-pill" type="button" aria-haspopup="dialog" aria-controls="toolsOverview">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 4h7v7H3zM14 14h7v7h-7zM3 15h7v6H3zM17 2v8M13 6h8"/>
-            </svg>
-            <span data-i18n="home.toolsOverview">工具一览</span>
-          </button>
-
           <button id="themeToggleBtn" class="nav-pill nav-pill-icon" type="button" aria-label="切换浅色/深色主题" title="切换浅色/深色主题" data-i18n-aria="home.themeAria" data-i18n-title="home.themeAria">
             <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4"></circle>
@@ -127,23 +121,6 @@
         </div>
       </nav>
 
-      <dialog id="toolsOverview" class="tools-overview" aria-labelledby="toolsOverviewTitle">
-        <h2 id="toolsOverviewTitle" data-i18n="home.toolsOverview">工具一览</h2>
-        <form method="dialog">
-          <button type="submit" class="modal-close" aria-label="关闭工具一览" data-i18n-aria="home.toolsClose" autofocus>×</button>
-        </form>
-        <div class="tools-overview-list"></div>
-      </dialog>
-
-      <!-- 手机工具箱与桌面工具一览共用条目，避免其中一端漏掉新工具。 -->
-      <template id="toolItems">
-        <button class="tool-item ph-feature" type="button" data-action="ai" aria-controls="aiAssistantPanel">
-          <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3Q11 11 19 12Q11 13 10 21Q9 13 2 12Q9 11 10 3ZM19 2v6m-3-3h6"/></svg>
-          <span><strong data-i18n="home.toolsAi">AI 帮找</strong><small data-i18n="home.toolsAiHint">说出预算和需求，查找合适的报价</small></span>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
-        </button>
-      </template>
-
       <!-- 2. 首页检索 -->
       <header class="topbar spotlight-hero">
         <div class="spotlight-top-bar">
@@ -152,7 +129,7 @@
             <p class="subtitle" data-i18n="home.heroSubtitle">聚合公开店铺报价，实际价格与库存以店铺页面为准。</p>
           </div>
 
-          <div class="mode-tabs" role="tablist" aria-label="检索视图模式">
+          <div class="mode-tabs" role="tablist" aria-label="首页导航" data-i18n-aria="home.views">
             <button type="button" class="mode-tab is-active" id="productTab" data-mode="product" aria-controls="productView" role="tab" aria-selected="true">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
@@ -170,6 +147,13 @@
               </svg>
               <span data-i18n="home.tabShops">看收录店铺</span>
               <small id="tabShopCount">0</small>
+            </button>
+            <button type="button" class="mode-tab" id="toolsTab" data-mode="tools" aria-controls="toolsView" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M3 4h7v7H3zM14 14h7v7h-7zM3 15h7v6H3zM17 2v8M13 6h8"/>
+              </svg>
+              <span data-i18n="home.tabTools">工具</span>
+              <small id="tabToolCount" aria-hidden="true"></small>
             </button>
           </div>
         </div>
@@ -274,6 +258,27 @@
           </div>
         </div>
       </header>
+
+      <!-- 手机与桌面共用一个工具面板。插图采用本站静态资源，不预先请求外站。 -->
+      <section id="toolsView" class="tools-view" role="tabpanel" aria-labelledby="toolsTab" hidden>
+        <h1 id="toolsTitle" data-i18n="home.tabTools">工具</h1>
+        <div class="tool-items">
+          <button class="tool-item" type="button" data-action="ai" aria-haspopup="dialog" aria-controls="aiAssistantPanel">
+            <span class="tool-art"><img src="/tools/compare.svg" loading="lazy" width="300" height="148" alt="" /></span>
+            <span class="tool-category" data-i18n="home.toolsAiCategory">站内比价</span>
+            <strong data-i18n="home.toolsAi">AI 帮找</strong>
+            <span class="tool-description" data-i18n="home.toolsAiHint">说出你想找的商品、套餐和预算，从已收录的店铺中筛选报价，比较价格和库存。</span>
+            <span class="tool-link"><span data-i18n="home.toolsAiOpen">开始提问</span><span aria-hidden="true">→</span></span>
+          </button>
+          <a class="tool-item tool-frames" href="https://xframe-work.sirhao.top/" target="_blank" rel="noopener noreferrer">
+            <span class="tool-art"><img src="/tools/frames.svg" loading="lazy" width="300" height="148" alt="" /></span>
+            <span class="tool-category" data-i18n="home.toolsFrameCategory">视频转动画</span>
+            <strong>X-Frame-Work</strong>
+            <span class="tool-description" data-i18n="home.toolsFrameHint">把视频片段拆成序列帧，挑选需要的画面，导出 GIF 动图、精灵图或 MP4 视频。</span>
+            <span class="tool-link"><span data-i18n="home.toolsFrameOpen">在新标签页打开</span><span aria-hidden="true">↗</span></span>
+          </a>
+        </div>
+      </section>
 
       <!-- 3. 双栏主工作台 (Sidebar Brand Rail + Main Stage) -->
       <section class="workspace" id="workspaceSection">
@@ -801,7 +806,7 @@
     <script src="/sponsor-crop.js?v=sponsor-4x3" defer></script>
     <script src="/sponsors.js?v=top-ad-1" defer></script>
     <script src="/kun-pet.js?v=pet-2" type="module"></script>
-    <script src="/ai-assistant.js?v=catalog-recall-1" defer></script>
-    <script src="/phone.js?v=desktop-tools-1" defer></script>
+    <script src="/ai-assistant.js?v=catalog-review-2" defer></script>
+    <script src="/phone.js?v=tools-tab-2" defer></script>
   </body>
 </html>

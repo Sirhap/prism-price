@@ -636,6 +636,7 @@ const state = {
 
 const els = {
   workspaceSection: document.querySelector("#workspaceSection"),
+  toolsView: document.querySelector("#toolsView"),
   brandRail: document.querySelector("#brandRail"),
   viewLayoutSwitch: document.querySelector("#viewLayoutSwitch"),
   viewListBtn: document.querySelector("#viewListBtn"),
@@ -1255,6 +1256,7 @@ function setViewMode(viewMode) {
 function readStateFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get("mode");
+  els.toolsView.hidden = mode !== "tools";
   state.mode = mode === "shop" ? "shop" : "product";
   state.hideRecentOutOfStock = params.get("hideRecentOutOfStock") !== "0";
   state.hideLastSyncOutOfStock = params.get("hideLastSyncOutOfStock") === "1";
@@ -1350,6 +1352,10 @@ function getDefaultDocumentTitle() {
  */
 function syncDocumentTitle() {
   if (typeof document === "undefined") return;
+  if (!els.toolsView.hidden) {
+    document.title = L("工具 · 棱镜比价", "Tools · PRISM Parity");
+    return;
+  }
   const parts = [];
   if (state.q && state.q.trim()) parts.push(state.q.trim());
   if (state.mode === "shop") {
@@ -1407,7 +1413,7 @@ function syncStateToUrl() {
     if (state.sort !== "relevance") params.set("sort", state.sort);
   }
 
-  const queryString = params.toString();
+  const queryString = els.toolsView.hidden ? params.toString() : "mode=tools";
   const nextUrl = queryString ? `${window.location.pathname}?${queryString}` : window.location.pathname;
   window.history.replaceState(null, "", nextUrl);
   syncDocumentTitle();
@@ -1492,15 +1498,26 @@ function cancelPendingLists() {
   els.shopLoadMoreBtn.disabled = false;
 }
 
-function switchMode(mode) {
+// 工具不是一种查询，保留上次的检索模式、筛选条件和已加载的列表。
+function displayHomeView(showTools) {
+  els.toolsView.hidden = !showTools;
+  els.workspaceSection.hidden = showTools;
+  document.querySelector(".spotlight-command-box").hidden = showTools;
+  document.querySelector(".topbar-metrics").hidden = showTools;
+  const current = showTools ? "tools" : state.mode;
+  document.querySelectorAll(".mode-tab").forEach((btn) => {
+    const active = btn.dataset.mode === current;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+    btn.tabIndex = active ? 0 : -1;
+  });
+  window.prismPhone?.sync();
+}
+
+function switchMode(mode, showTools = false) {
   cancelPendingLists();
   state.mode = mode === "shop" ? "shop" : "product";
-  document.querySelectorAll(".mode-tab").forEach((btn) => {
-    const active = btn.dataset.mode === state.mode;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-selected", active ? "true" : "false");
-  });
-
+  displayHomeView(showTools);
   const isProduct = state.mode === "product";
   els.searchInput.placeholder = isProduct
     ? L(
@@ -3393,8 +3410,29 @@ function bindEvents() {
     copyTextWithFeedback(window.location.href, L("当前筛选链接", "current filter link"));
   });
 
-  document.querySelectorAll(".mode-tab").forEach((btn) => {
+  const tabs = Array.from(document.querySelectorAll(".mode-tab"));
+  tabs.forEach((btn, i) => {
+    btn.addEventListener("keydown", (event) => {
+      const destinations = { ArrowLeft: (i + tabs.length - 1) % tabs.length, ArrowRight: (i + 1) % tabs.length, Home: 0, End: tabs.length - 1 };
+      if (!Object.hasOwn(destinations, event.key)) return;
+      event.preventDefault();
+      const destination = tabs[destinations[event.key]];
+      tabs.forEach((tab) => { tab.tabIndex = tab === destination ? 0 : -1; });
+      destination.focus();
+    });
     btn.addEventListener("click", () => {
+      if (btn.dataset.mode === "tools") {
+        displayHomeView(true);
+        syncStateToUrl();
+        return;
+      }
+      if (!els.toolsView.hidden && btn.dataset.mode === state.mode) {
+        displayHomeView(false);
+        syncStateToUrl();
+        // /?mode=tools 快速打开工具，第一次回到目录才请求列表。
+        if (!state.productsData && !state.productLoading && state.mode === "product") loadInitialResults();
+        return;
+      }
       setFilterNotice("");
       switchMode(btn.dataset.mode);
       if (state.mode === "shop") {
@@ -3403,6 +3441,10 @@ function bindEvents() {
         fetchProducts(false, false, { cleanScope: resolveInitialCleanScope() });
       }
     });
+  });
+  tabs[0]?.parentElement.addEventListener("focusout", (event) => {
+    if (tabs.includes(event.relatedTarget)) return;
+    tabs.forEach((tab) => { tab.tabIndex = tab.getAttribute("aria-selected") === "true" ? 0 : -1; });
   });
 
   els.searchInput.addEventListener("compositionstart", () => {
@@ -3789,6 +3831,7 @@ function bindEvents() {
     const tag = document.activeElement?.tagName;
     if (
       event.key === "/" &&
+      els.toolsView.hidden &&
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
@@ -3814,15 +3857,8 @@ function bindEvents() {
     }
     readStateFromUrl();
     syncControlsFromState();
-    switchMode(state.mode);
-    const carried = [...state.initialClearedLabels];
-    state.initialClearedLabels = [];
-    fetchCurrentView({
-      preserveNotice: Boolean(state.filterNotice),
-      cleanScope: resolveInitialCleanScope(),
-      carriedClearedLabels: carried,
-      allowAutoClean: true,
-    });
+    switchMode(state.mode, !els.toolsView.hidden);
+    if (els.toolsView.hidden) loadInitialResults();
   });
 }
 
@@ -3831,8 +3867,8 @@ applyViewMode(state.viewMode);
 syncControlsFromState();
 renderWorkbenchIndicators();
 bindEvents();
-switchMode(state.mode);
-loadInitialResults();
+switchMode(state.mode, !els.toolsView.hidden);
+if (els.toolsView.hidden) loadInitialResults();
 
 // 彩蛋只响应主动点击或空白处口令，不访问网络、不写存储、不播放声音。
 const KUN_EGG_LINES = [
@@ -3898,37 +3934,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 
-/** Both layouts render this one catalog. The AI panel and its state are also shared. */
-function mountToolItems(container) {
-  const template = document.querySelector("#toolItems");
-  if (!template || !container) return;
-  container.replaceChildren(template.content.cloneNode(true));
-  window.PrismI18n?.apply(container);
-}
-
-(() => {
-  const trigger = document.querySelector("#toolsOverviewBtn");
-  const dialog = document.querySelector("#toolsOverview");
-  const tools = dialog?.querySelector(".tools-overview-list");
-  if (!trigger || !dialog || !tools) return;
-  mountToolItems(tools);
-  trigger.addEventListener("click", () => {
-    if (!phoneLayout.matches && !dialog.open) dialog.showModal();
-  });
-  tools.addEventListener("click", (event) => {
-    if (!event.target.closest('[data-action="ai"]')) return;
-    // The AI panel's outside-click handler must not immediately close the panel.
-    event.stopPropagation();
-    dialog.close();
-    const toggle = document.querySelector("#aiAssistantToggle");
-    if (toggle?.getAttribute("aria-expanded") !== "true") toggle?.click();
-    else document.querySelector("#aiInput")?.focus();
-  });
-  phoneLayout.addEventListener("change", () => {
-    if (phoneLayout.matches && dialog.open) dialog.close();
-  });
-})();
-
+document.querySelector("#tabToolCount").textContent = els.toolsView.querySelectorAll(".tool-item").length;
 /** 用户提交店铺：确认地址后由服务端规范化并去重。 */
 (() => {
   const dialog = document.querySelector('#submitShopDialog');

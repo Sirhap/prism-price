@@ -36,6 +36,8 @@ export interface AgentProductPreview {
   type?: string;
   plan?: string;
   duration?: string;
+  /** Literal product-period wording from a checked seller title, not a promise. */
+  periodEvidence?: string;
   warranty?: string;
   lastSyncedAt?: string | null;
 }

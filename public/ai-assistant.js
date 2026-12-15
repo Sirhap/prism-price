@@ -30,6 +30,7 @@
 
   let lastQuestion = "";
   let busy = false;
+  let panelOpener = toggle;
 
   // 清理早期版本可能写入的持久化记录，本版本只保留当前页面内的记录
   try {
@@ -38,7 +39,8 @@
     // ignore
   }
 
-  function openPanel() {
+  function openPanel(trigger = toggle) {
+    panelOpener = trigger;
     panel.hidden = false;
     toggle.setAttribute("aria-expanded", "true");
     toggle.classList.add("is-open");
@@ -46,10 +48,11 @@
     scrollToBottom();
   }
 
-  function closePanel() {
+  function closePanel(restoreFocus = false) {
     panel.hidden = true;
     toggle.setAttribute("aria-expanded", "false");
     toggle.classList.remove("is-open");
+    if (restoreFocus && panelOpener.getClientRects().length) panelOpener.focus({ preventScroll: true });
   }
 
   function scrollToBottom() {
@@ -127,7 +130,8 @@
       "half-year": t("半年", "Six months"), year: t("年付", "Annual") };
     if (Object.hasOwn(typeLabel, item.type)) meta.appendChild(makeBadge(typeLabel[item.type], false));
     if (item.plan && item.plan !== "all") meta.appendChild(makeBadge(String(item.plan).toUpperCase(), false));
-    if (Object.hasOwn(duration, item.duration)) meta.appendChild(makeBadge(duration[item.duration], false));
+    if (item.periodEvidence) meta.appendChild(makeBadge(t(`标题：${item.periodEvidence}`, `Listing: ${item.periodEvidence}`), false));
+    else if (Object.hasOwn(duration, item.duration)) meta.appendChild(makeBadge(duration[item.duration], false));
     else if (item.type === "ready") meta.appendChild(makeBadge(t("周期未标明", "Term not stated"), false));
     const stock = {
       out: t("缺货", "Out of stock"), low: t("库存紧张", "Low stock"),
@@ -276,11 +280,16 @@
     });
   }
 
-  function renderItemCards(bubble, items, apiUrl, total) {
+  function renderItemCards(bubble, items, apiUrl, total, reviewStatus) {
     const wrap = document.createElement("div");
     wrap.className = "ai-products";
     const shown = items.slice(0, 4);
-    shown.forEach((item) => wrap.appendChild(buildProductCard(item)));
+    function makeCard(item) {
+      const card = buildProductCard(item);
+      if (reviewStatus === "unverified") card.appendChild(makeBadge(t("未核验候选", "Unverified match"), false));
+      return card;
+    }
+    shown.forEach((item) => wrap.appendChild(makeCard(item)));
     bubble.appendChild(wrap);
     const count = Number(total);
     if (items.length > shown.length) {
@@ -290,7 +299,7 @@
       const remainder = items.slice(shown.length);
       more.textContent = t(`再显示 ${remainder.length} 条报价 →`, `Show ${remainder.length} more offers →`);
       more.addEventListener("click", () => {
-        const cards = remainder.map(buildProductCard);
+        const cards = remainder.map(makeCard);
         wrap.append(...cards);
         cards.find(card => card.hasAttribute("href"))?.focus();
         more.remove();
@@ -313,7 +322,7 @@
   function renderPayload(payload) {
     const bubble = addBubble("bot", String(payload.message || ""));
     if (Array.isArray(payload.items)) {
-      if (payload.items.length) renderItemCards(bubble, payload.items, payload.apiUrl, payload.total);
+      if (payload.items.length) renderItemCards(bubble, payload.items, payload.apiUrl, payload.total, payload.catalogReview?.status);
     } else if ((payload.type === "compare" || payload.type === "mixed") && safeInternalUrl(payload.apiUrl)) {
       void renderProducts(bubble, payload.apiUrl);
     } else if (payload.apiUrl) {
@@ -363,7 +372,7 @@
     if (panel.hidden) openPanel();
     else closePanel();
   });
-  closeBtn?.addEventListener("click", closePanel);
+  closeBtn?.addEventListener("click", () => closePanel(true));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const question = input.value;
@@ -372,11 +381,15 @@
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !panel.hidden) {
-      closePanel();
-      toggle.focus();
+      closePanel(true);
     }
   });
   document.addEventListener("click", (event) => {
+    const trigger = event.target?.closest?.('.tool-item[data-action="ai"], .ph-ai[data-action="ai"]');
+    if (trigger) {
+      openPanel(trigger);
+      return;
+    }
     if (panel.hidden) return;
     // composedPath 保留事件派发时的祖先链；快捷按钮被移除后仍能判定为面板内部点击。
     const path = typeof event.composedPath === "function" ? event.composedPath() : [];

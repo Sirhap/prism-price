@@ -128,8 +128,38 @@ function sendChatFetch(config: LlmConfig, body: ChatRequestBody, signal: AbortSi
       Authorization: `Bearer ${config.apiKey}`,
     },
     body: JSON.stringify(body),
+    // Do not forward a configured provider key to a redirected destination.
+    redirect: "error",
     signal,
   });
+}
+
+const MAX_PROVIDER_BYTES = 256 * 1024;
+
+async function providerText(response: Response): Promise<string> {
+  if (Number(response.headers.get("content-length")) > MAX_PROVIDER_BYTES) {
+    await response.body?.cancel();
+    throw new Error("model_response_too_large");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  let bytes = 0;
+  let text = "";
+  const decoder = new TextDecoder();
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) return text + decoder.decode();
+      bytes += chunk.value.length;
+      if (bytes > MAX_PROVIDER_BYTES) {
+        await reader.cancel();
+        throw new Error("model_response_too_large");
+      }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 async function postChat(
@@ -142,33 +172,32 @@ async function postChat(
   try {
     let response = await sendChatFetch(config, body, controller.signal);
     if (!response.ok) {
-      let detail = await response.text().catch(() => "");
+      let detail = await providerText(response);
       // 兼容要求 max_completion_tokens 的 OpenAI 新版推理模型
       if (response.status === 400 && body.max_tokens !== undefined && /max_completion_tokens/i.test(detail)) {
         const { max_tokens, ...rest } = body;
         response = await sendChatFetch(config, { ...rest, max_completion_tokens: max_tokens }, controller.signal);
         if (response.ok) {
-          return { ok: true, payload: await response.json() as ChatResponseBody };
+          return { ok: true, payload: JSON.parse(await providerText(response)) as ChatResponseBody };
         }
-        detail = await response.text().catch(() => "");
+        detail = await providerText(response);
       }
       console.warn(JSON.stringify({
         event: "ai_llm_http_error",
         status: response.status,
         model: config.model,
-        detail: detail.slice(0, 300),
       }));
       const reason = body.tools && looksLikeUnsupportedTools(response.status, detail)
         ? "unsupported_tools"
         : "http_error";
       return { ok: false, reason };
     }
-    return { ok: true, payload: await response.json() as ChatResponseBody };
+    return { ok: true, payload: JSON.parse(await providerText(response)) as ChatResponseBody };
   } catch (error) {
     console.warn(JSON.stringify({
       event: "ai_llm_request_error",
       model: config.model,
-      error: error instanceof Error ? error.message : String(error),
+      error: error instanceof Error ? error.name : "unknown",
     }));
     return { ok: false, reason: "network_error" };
   } finally {

@@ -32,7 +32,7 @@
     <header class="ph-header">
       <div class="ph-line">
         <h1><img src="/favicon.svg" alt="" width="30" height="30"><span></span></h1>
-        <button class="ph-ai" data-action="ai">${icon("ai", 18)}<span></span></button>
+        <button class="ph-ai" data-action="ai" aria-haspopup="dialog" aria-controls="aiAssistantPanel">${icon("ai", 18)}<span></span></button>
         <button class="ph-menu" data-action="menu">${icon("menu", 23)}</button>
       </div>
       <div class="ph-search"></div>
@@ -40,7 +40,6 @@
     </header>
     <div class="ph-sort"></div>
     <div class="ph-feed"></div>
-    <section class="ph-tools" hidden><h1>${L("工具箱", "Tools")}</h1><div class="ph-tool-items"></div></section>
     <nav class="ph-nav"></nav>
     <dialog class="ph-sheet" aria-labelledby="phTitle">
       <header><h2 id="phTitle"></h2><button data-action="close">${icon("close", 23)}</button></header>
@@ -61,9 +60,7 @@
   const desktop = document.querySelector("main.layout");
   const search = document.querySelector("#searchForm");
   const nav = find("nav");
-  const tools = find(".ph-tools");
-  const toolItems = find(".ph-tool-items");
-  mountToolItems(toolItems);
+  const tools = els.toolsView;
   let previousScroll = 0;
   const order = find(".ph-order select");
   const locations = new Map();
@@ -178,8 +175,10 @@
   const rendered = new WeakMap();
   function updateButtons(container, markup) {
     if (rendered.get(container) === markup) return;
+    const focused = container.contains(document.activeElement) ? document.activeElement.dataset.action : null;
     container.innerHTML = markup;
     rendered.set(container, markup);
+    if (focused) container.querySelector(`[data-action="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
 
   function sync() {
@@ -223,7 +222,6 @@
     updateButtons(nav, tabs.map(([key, glyph, label]) =>
       `<button data-action="${key}" ${current === key ? 'aria-current="page"' : ""}>${icon(glyph, 23)}${label}
         ${key === "library" && state.compareItems.length ? `<em>${state.compareItems.length}</em>` : ""}</button>`).join(""));
-    if (!tools.hidden) tools.querySelector("h1").textContent = L("工具箱", "Tools");
     const total = stores ? state.shopTotal : state.productsData?.total;
     find('[data-action="done"]').textContent = busy ? L("查询中…", "Loading…") : L(`查看结果（${total ?? 0}）`, `Results (${total ?? 0})`);
   }
@@ -261,16 +259,6 @@
         </button>`).join("")}</div>`;
   }
 
-  function toggleTools(show) {
-    const currentlyOpen = !tools.hidden;
-    if (show === currentlyOpen) return;
-    if (show) previousScroll = window.scrollY;
-    tools.hidden = !show;
-    for (const node of root.querySelectorAll(".ph-header, .ph-sort, .ph-feed")) node.hidden = show;
-    sync();
-    window.scrollTo({ top: show ? 0 : previousScroll, behavior: "instant" });
-  }
-
   order.addEventListener("change", () => changeSort(order.value));
 
   function changeSort(value) {
@@ -300,14 +288,11 @@
     } else if (action === "close" || action === "done") {
       dialog.close();
       if (action === "done") showResults();
-    } else if (action === "shop" || action === "product") {
+    } else if (action === "shop" || action === "product" || action === "tools") {
       const restoring = !tools.hidden && action === state.mode;
-      toggleTools(false);
-      if (restoring) return;
-      if (action !== state.mode) document.querySelector("#" + action + "Tab").click();
-      window.scrollTo(0, 0);
-    } else if (action === "tools") {
-      toggleTools(true);
+      if (tools.hidden && action === "tools") previousScroll = window.scrollY;
+      if (action !== (tools.hidden ? state.mode : "tools")) document.querySelector("#" + action + "Tab").click();
+      window.scrollTo({ top: restoring ? previousScroll : 0, behavior: "instant" });
     } else if (action === "library") {
       openWorkbenchModal(state.compareItems.length ? "compare" : "favorites");
     } else if (action === "sort" || action === "default") {
@@ -325,9 +310,6 @@
     } else if (action === "stock") {
       (stores ? els.shopHasIntegrationCodeInput : els.hideLastSyncOutOfStockInput).click();
       showResults();
-    } else if (action === "ai") {
-      event.stopPropagation();
-      document.querySelector("#aiAssistantToggle").click();
     } else if (action === "pet") {
       dialog.close();
       document.dispatchEvent(new Event("kun-toggle"));
@@ -380,7 +362,9 @@
     desktop.before(root);
     desktop.hidden = true;
     document.body.classList.add("phone");
-    window.PrismI18n?.apply(toolItems);
+    move(tools, root, nav);
+    tools.setAttribute("role", "region");
+    tools.setAttribute("aria-labelledby", "toolsTitle");
     window.prismPhone = { product, shop, sync, openOffers, refreshOffers, showResults };
     move(strip, root, root.firstChild);
     move(search, find(".ph-search"));
@@ -397,11 +381,12 @@
   }
 
   function unmount() {
-    toggleTools(false);
     if (dialog.open) dialog.close();
     window.prismPhone = null;
     for (const [node, slot] of locations) slot.replaceWith(node);
     locations.clear();
+    tools.setAttribute("role", "tabpanel");
+    tools.setAttribute("aria-labelledby", "toolsTab");
     root.remove();
     desktop.hidden = false;
     els.moreFiltersPanel.hidden = true;

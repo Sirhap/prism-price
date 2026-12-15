@@ -114,7 +114,7 @@ const DURATION_ALIAS_LIST: ReadonlyArray<readonly [string, string]> = [
   ["quarter", "quarter"], ["季度", "quarter"], ["季卡", "quarter"], ["3个月", "quarter"], ["三个月", "quarter"], ["90天", "quarter"],
   ["month", "month"], ["monthly", "month"], ["月付", "month"], ["包月", "month"], ["月卡", "month"], ["30天", "month"], ["1个月", "month"], ["一个月", "month"], ["月度", "month"],
   ["week", "week"], ["weekly", "week"], ["周付", "week"], ["周卡", "week"], ["7天", "week"],
-  ["day", "day"], ["daily", "day"], ["日付", "day"], ["日卡", "day"], ["包天", "day"],
+  ["day", "day"], ["daily", "day"], ["日付", "day"], ["日卡", "day"], ["日抛", "day"], ["包天", "day"],
   ["year", "year"], ["yearly", "year"], ["annual", "year"], ["年付", "year"], ["包年", "year"], ["年卡", "year"], ["12个月", "year"], ["年度", "year"],
 ];
 const DURATION_ALIASES: ReadonlyArray<readonly [string, string]> = [...DURATION_ALIAS_LIST]

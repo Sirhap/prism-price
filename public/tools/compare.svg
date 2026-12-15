@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 148" fill="none">
+  <defs>
+    <linearGradient id="lens" x2="1" y2="1">
+      <stop stop-color="#897AFF"/><stop offset="1" stop-color="#4835BB"/>
+    </linearGradient>
+  </defs>
+  <g transform="rotate(-7 140 73)">
+    <rect x="61" y="24" width="161" height="105" rx="14" fill="#6D5FE3" opacity=".17"/>
+    <rect x="61" y="18" width="161" height="105" rx="14" fill="#fff" stroke="#C7BCFF" stroke-width="2"/>
+    <path d="M76 34h51" stroke="#5C47CB" stroke-width="6" stroke-linecap="round"/>
+    <path d="M185 34h20" stroke="#CBC5FF" stroke-width="5" stroke-dasharray="5 3"/>
+    <g fill="#DCD7FF">
+      <rect x="76" y="49" width="12" height="12" rx="4"/>
+      <rect x="76" y="72" width="12" height="12" rx="4" fill="#19BAA4"/>
+      <rect x="76" y="95" width="12" height="12" rx="4"/>
+    </g>
+    <g stroke-width="8" stroke-linecap="round">
+      <path d="M101 55h70M101 101h87" stroke="#A9A1FA"/>
+      <path d="M101 78h46" stroke="#19BAA4"/>
+    </g>
+  </g>
+  <path d="m220 100 25 24" stroke="#4334AC" stroke-width="13" stroke-linecap="round"/>
+  <circle cx="197" cy="78" r="34" fill="#F9FAFF" stroke="url(#lens)" stroke-width="9"/>
+  <path d="M184 78l9 9 17-19" stroke="#0BB299" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 27q2 13 14 14-12 1-14 14-2-13-14-14 12-1 14-14Zm206 25q1 9 10 10-9 1-10 10-1-9-10-10 9-1 10-10Z" fill="#7564EC"/>
+</svg>

@@ -1,6 +1,7 @@
 import { ADMIN_SYSTEM_PROMPT, runAgentWithOutcome, type AgentProductPreview } from "../ai/agent";
 import { hideTelegramContacts } from "../collector/shopPresentation";
 import { hasCatalogTermAlternatives, queryOffers } from "../ai/catalog";
+import { reviewCatalogEvidence, reviewTitleNeedle } from "../ai/catalogReview";
 import { classifyIntent, describeFilters, exactBudget, hasForeignBudget, EMPTY_FILTERS, type AiIntent, type IntentFilters } from "../ai/intent";
 import { matchKnowledge, QUICK_QUESTIONS, type KnowledgeSnippet } from "../ai/knowledge";
 import { callChatModel, getLlmConfigFingerprint, readLlmConfig, type LlmConfig, type LlmMessage } from "../ai/llm";
@@ -23,6 +24,7 @@ export interface AiAssistantPayload {
   total?: number;
   sources?: Array<{ title: string; url: string }>;
   suggestions?: string[];
+  catalogReview?: { status: "reviewed" | "unverified"; indexed: number; sampled: number; matched?: number };
   meta: { source: "rule" | "model"; cached: boolean };
 }
 
@@ -222,7 +224,9 @@ async function buildPayload(
   if (shops) return { payload: shops, cacheTtlMs: null };
   let plainModelFallbackAllowed = false;
 
-  const direct = classification.intent === "compare" && classification.strict;
+  const titleReview = Boolean(classification.readyAccountOnly &&
+    (classification.intent === "compare" || classification.intent === "mixed"));
+  const direct = titleReview || (classification.intent === "compare" && classification.strict);
   if (config && !direct) {
     const agentOutcome = await runAgentWithOutcome(env, question, config, { maxRounds: 4, toolTimeoutMs: 11000, summaryTimeoutMs: 9000 });
     const needsData = classification.intent === "compare" || classification.intent === "mixed";
@@ -284,9 +288,10 @@ async function buildPayload(
       }
       const apiUrl = (stock === "recent" || stock === "any") && !shopName && !region && !readyAccountOnly && !hasCatalogTermAlternatives(filters.q)
         ? buildProductsApiUrl(filters, stock === "recent", budget) : undefined;
-      const { items, total } = await queryOffers(env.DB, {
+      const result = await queryOffers(env.DB, {
         ...filters, ...budget, shop_name: shopName, stock, region, ready_account_only: readyAccountOnly,
-      });
+      }, Date.now(), titleReview && config ? { review: true, titleNeedle: reviewTitleNeedle(question, filters.plan) } : undefined);
+      const { items, total } = result;
       const criteria = [
         hideTelegramContacts(shopName), describeFilters(filters),
         budget.min_price != null ? `≥${budget.min_price}元` : "",
@@ -294,10 +299,42 @@ async function buildPayload(
         ({ available: "已标明有货", unknown: "库存未知", out: "明确缺货", any: "包含缺货" } as Record<string, string>)[stock],
         region ? `地区 ${region.toUpperCase()}` : "",
       ].filter(Boolean).join(" · ");
+      if (titleReview && total > 0) {
+        const verified = config ? await reviewCatalogEvidence(env, config, question, result, filters.duration) : null;
+        if (verified !== null) {
+          const checked = verified.sampled;
+          const complete = checked === total;
+          const scope = complete ? `目录初筛 ${total} 组，均做了标题核验` : `目录初筛 ${total} 组，抽查了 ${checked} 组标题`;
+          const durationWarning = filters.sort === "price-asc" && verified.items.length > 1 && filters.duration === "all"
+            ? "按人民币标价排列；未标周期和不同周期不能直接比价。" : "";
+          return {
+            payload: {
+              type: intent, intent, filters, total: verified.items.length, items: verified.items.slice(0, 24),
+              message: (verified.items.length
+                ? `${scope}，其中 ${verified.items.length} 组从标题看符合「${criteria}」。${durationWarning}实际价格、权益和库存以店铺为准。`
+                : `${scope}，没有核验到完全匹配「${criteria}」的标题。${complete ? "" : "未检查的候选不算无货。"}`) + guide,
+              catalogReview: { status: "reviewed", indexed: total, sampled: checked, matched: verified.items.length },
+              sources: intent === "mixed" ? sourcesOf(snippets) : undefined,
+              meta: { source: "model", cached: false },
+            }, cacheTtlMs: null,
+          };
+        }
+        return {
+          payload: {
+            type: intent, intent, filters,
+            items: items.slice(0, 10).map((item, i) => ({
+              ...item, name: result.evidence?.[i]?.rawTitle || item.name,
+              group: undefined, type: undefined, plan: undefined, duration: "",
+            })),
+            total,
+            message: `目录按「${criteria}」初筛有 ${total} 组。当前未能逐条核验标题，以下只是候选，不能确认品牌、已开通状态或实际权益。实际价格与库存以店铺为准。` + guide,
+            catalogReview: { status: "unverified", indexed: total, sampled: 0 },
+            sources: intent === "mixed" ? sourcesOf(snippets) : undefined,
+            meta: { source: "rule", cached: false },
+          }, cacheTtlMs: null,
+        };
+      }
       const notes = [
-        readyAccountOnly && filters.group === "ChatGPT" && filters.plan === "plus"
-          ? "已排除明确标注的资格号、试用号、未开通账号，以及共享、席位和拼车；未标注的不代表独享。"
-          : readyAccountOnly ? "已排除明确标注的共享、席位和拼车，未标注的不代表独享。" : "",
         filters.sort === "price-asc" && filters.duration === "all" &&
           new Set(items.map(item => item.duration)).size > 1 ? "按人民币标价排序，周期不同，价格不宜直接比较。" : "",
       ].filter(Boolean).join("");
@@ -405,7 +442,7 @@ export async function handleAiRequest(request: Request, env: Env): Promise<Respo
 
   const config = await readLlmConfig(env, env.DB);
   const normalizedQuestion = question.normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
-  const cacheKey = await sha256Hex(`catalog-v3\0${getLlmConfigFingerprint(config)}\0${normalizedQuestion}`);
+  const cacheKey = await sha256Hex(`catalog-v4\0${getLlmConfigFingerprint(config)}\0${normalizedQuestion}`);
   const cached = await readCache(env, cacheKey);
   if (cached) {
     return jsonResponse({ ...cached, meta: { ...cached.meta, cached: true } });

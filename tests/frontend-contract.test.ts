@@ -38,6 +38,15 @@ describe("前端静态资源与前后端契约对齐验证", () => {
     expect(home.headers.get("Link")).toContain("</api/products?hideRecentOutOfStock=1&sort=relevance&page=1&pageSize=6>; rel=preload; as=fetch; crossorigin=anonymous");
     const shop = await SELF.fetch("http://localhost/?mode=shop");
     expect(shop.headers.get("Link")).toContain("</api/shops?page=1&pageSize=6>");
+    const tools = await SELF.fetch("http://localhost/?mode=tools");
+    expect(tools.headers.get("Link")).not.toContain("as=fetch");
+    const toolsHtml = await tools.text();
+    expect(toolsHtml).toMatch(/href="\/desktop\.css\?v=[^"]+" media="\(min-width: 1041px\)"/);
+    const frameLink = toolsHtml.match(/<a\b[^>]*href="https:\/\/xframe-work\.sirhao\.top\/"[^>]*>/)?.[0];
+    expect(frameLink).toMatch(/target="_blank" rel="noopener noreferrer"/);
+    for (const path of ["/desktop.css", "/tools/compare.svg", "/tools/frames.svg"]) {
+      expect((await SELF.fetch(`http://localhost${path}`)).status).toBe(200);
+    }
     const filtered = await SELF.fetch("http://localhost/?group=ChatGPT");
     expect(filtered.headers.get("Link")).not.toContain("as=fetch");
     const stockOptOut = await SELF.fetch("http://localhost/?hideRecentOutOfStock=0");

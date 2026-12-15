@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 148" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#1688A0"/><stop offset="1" stop-color="#8BF2D0"/>
+    </linearGradient>
+    <g id="scene">
+      <rect width="126" height="78" rx="6" fill="url(#sky)"/>
+      <circle cx="88" cy="27" r="15" fill="#FFDA91"/>
+      <path d="M0 64 35 23 78 65l25-29 23 21v15H0Z" fill="#087E80"/>
+      <path d="M0 58q36-19 66 0t60-8v22q0 6-6 6H6q-6 0-6-6Z" fill="#124569"/>
+    </g>
+  </defs>
+  <g transform="translate(84 18) rotate(5 63 39)">
+    <rect x="0" y="-4" width="134" height="86" rx="9" fill="#116275" opacity=".15"/>
+    <use href="#scene" x="4"/>
+    <circle cx="67" cy="39" r="17" fill="white" opacity=".95"/>
+    <path d="m63 31 12 8-12 8Z" fill="#075569"/>
+  </g>
+  <g transform="translate(49 75) rotate(-5 102 26)">
+    <rect width="204" height="52" rx="8" fill="#183752"/>
+    <path d="M9 6h186M9 46h186" stroke="#B6EDE9" stroke-width="4" stroke-dasharray="5 5"/>
+    <use href="#scene" transform="translate(7 12) scale(.35)"/>
+    <use href="#scene" transform="translate(55 12) scale(.35)"/>
+    <use href="#scene" transform="translate(104 12) scale(.35)"/>
+    <use href="#scene" transform="translate(153 12) scale(.35)"/>
+    <path d="M126 -5v60" stroke="#FFB84D" stroke-width="3"/>
+    <path d="M120 -7h12v8l-6 6-6-6Z" fill="#FFB84D"/>
+  </g>
+  <path d="M51 37h20M41 48h30M231 48h18M231 37h9" stroke="#32B8AD" stroke-width="4" stroke-linecap="round"/>
+</svg>

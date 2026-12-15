@@ -17,10 +17,10 @@ import { handleAiRequest } from "./routes/ai";
 import { applyHtmlLocale, handleLocaleApi, isLocalizedHtmlPath, resolveRequestLocale } from "./i18n/locale";
 
 const HOME_ASSET_PRELOADS = [
-  '</styles.css?v=desktop-tools-1>; rel=preload; as=style',
-  '</i18n.js?v=desktop-tools-1>; rel=preload; as=script',
+  '</styles.css?v=tools-tab-2>; rel=preload; as=style',
+  '</i18n.js?v=tools-tab-2>; rel=preload; as=script',
   '</select-picker.js?v=20261119-dropdowns>; rel=preload; as=script',
-  '</app.js?v=desktop-tools-1>; rel=preload; as=script',
+  '</app.js?v=tools-tab-2>; rel=preload; as=script',
 ].join(", ");
 
 /** Only preload list requests that match the exact default URL built by app.js. */
@@ -28,7 +28,9 @@ function homePreloads(url: URL): string {
   for (const key of url.searchParams.keys()) {
     if (key !== "lang" && key !== "mode" && !key.startsWith("utm_")) return HOME_ASSET_PRELOADS;
   }
-  const data = url.searchParams.get("mode") === "shop"
+  const mode = url.searchParams.get("mode");
+  if (mode === "tools") return HOME_ASSET_PRELOADS;
+  const data = mode === "shop"
     ? "/api/shops?page=1&pageSize=6"
     : "/api/products?hideRecentOutOfStock=1&sort=relevance&page=1&pageSize=6";
   return `${HOME_ASSET_PRELOADS}, <${data}>; rel=preload; as=fetch; crossorigin=anonymous`;

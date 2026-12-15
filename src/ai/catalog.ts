@@ -1,3 +1,4 @@
+import { titlePeriodMarkers } from "./catalogEvidence";
 import { observedStockBand } from "../../public/stock-observation.mjs";
 import { extractWarrantyText } from "../collector/etl/cleaner";
 import { hideTelegramContacts } from "../collector/shopPresentation";
@@ -34,19 +35,6 @@ const TERMS: Readonly<Record<string, readonly string[]>> = {
   "拼车": ["拼车", "车位", "共享账号", "共享帐号", "合租"],
   "学生认证": ["学生认证", "学生验证", "student verification"],
 };
-/** The existing ready/plus labels cannot distinguish a qualified account from an active entitlement. */
-const PLUS_NOT_READY = [
-  "资格号", "资格账号", "资格帐号", "资格邮箱", "试用资格", "开通资格", "订阅资格",
-  "试用号", "试用账号", "试用帐号", "仅试用", "仅供试用",
-  "不是成品", "非成品", "并非成品", "没有开通plus", "未开通plus", "plus未开通", "未订阅plus", "未激活plus",
-  "成品号未开通", "账号未开通", "未开通账号", "plus待开通", "待开通plus",
-  "不含plus", "不带plus", "noactivesubscription", "notactivated",
-] as const;
-const PLUS_READY_TITLE = [
-  " ", "　", "（", "）", "(", ")", "【", "】", "「", "」",
-  "不是资格号", "非资格号", "不是资格账号", "非资格账号", "不是试用号", "非试用号", "不是试用账号", "非试用账号",
-].reduce((sql, token) => `REPLACE(${sql}, '${token}', '')`, "LOWER(o.raw_name || ' ' || o.clean_name)");
-
 export function hasCatalogTermAlternatives(q: string): boolean {
   return searchTerms(q).some(term => Object.hasOwn(TERMS, term));
 }
@@ -131,6 +119,7 @@ function parseQuery(args: Record<string, unknown>): OfferQuery {
 }
 
 interface ResultRow {
+  raw_title?: string;
   bucket: string;
   total: number;
   offer_count: number;
@@ -159,7 +148,9 @@ interface ResultRow {
  * 先匹配单条报价，再计算各组统计和最低价所在行。价格相同按报价 ID 稳定选择，
  * 避免把其他店的库存、商品链接或套餐附到当前价格。分页只作用于最终分组。
  */
-export async function queryOffers(db: D1Database, args: Record<string, unknown>, now = Date.now()) {
+/** Internal only; the model/HTTP user cannot set the pool size or construct SQL. */
+export async function queryOffers(db: D1Database, args: Record<string, unknown>, now = Date.now(),
+  options?: { review: true; titleNeedle: string }) {
   const query = parseQuery(args);
   const { filters, grouping, stock, shopId, shopName, region, readyAccountOnly, min, max, hours, page } = query;
   const where = ["s.last_closed_at IS NULL"];
@@ -173,7 +164,7 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
   if (region) add("o.attr_region = ?", region);
   if (filters.group !== "all") add("o.brand_group = ?", filters.group);
   if (filters.type !== "all") add(`(${TYPE_SQL_EXPR}) = ?`, filters.type);
-  if (readyAccountOnly) {
+  if (readyAccountOnly && !options?.review) {
     // The ready ETL bucket also contains seats. Exclude explicit sharing,
     // but do not equate the absence of a sharing label with exclusivity.
     const title = ["不拼车", "非拼车", "不共享", "非共享", "非合租", "non-shared", "not shared"].reduce(
@@ -183,12 +174,15 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
     add("NOT (" + sharedLabels.map(() => `INSTR(${title}, ?) > 0`).join(" OR ") + ")", ...sharedLabels);
   }
   if (filters.plan !== "all") add(`(${PLAN_SQL_EXPR}) = ?`, filters.plan);
-  // Do not affect generic browsing or products intentionally sold as trial/qualification.
-  if (readyAccountOnly && filters.group === "ChatGPT" && filters.plan === "plus") {
-    add(`NOT EXISTS (SELECT 1 FROM json_each(?) AS label WHERE INSTR(${PLUS_READY_TITLE}, label.value) > 0)`,
-      JSON.stringify(PLUS_NOT_READY));
+  if (filters.duration !== "all") {
+    // Imported duration may be absent even with an explicit seller title, or may
+    // describe elapsed time. Review accepts this wider pool, then enforces evidence.
+    const markers = options?.review ? titlePeriodMarkers(filters.duration) : [];
+    if (markers?.length) {
+      add(`(o.attr_duration = ? OR EXISTS (SELECT 1 FROM json_each(?) m WHERE INSTR(LOWER(o.raw_name), m.value) > 0))`,
+        filters.duration, JSON.stringify(markers));
+    } else add("o.attr_duration = ?", filters.duration);
   }
-  if (filters.duration !== "all") add("o.attr_duration = ?", filters.duration);
   if (min !== null) add("o.price >= ?", min);
   if (max !== null) add("o.price <= ?", max);
   const band = buildPriceRangeFilter(filters.price, "o.price");
@@ -216,6 +210,30 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
   const useRelevance = filters.sort === "relevance" && grouping === "product";
   const order = filters.sort === "updated-desc" ? "ORDER BY newest DESC, min_price, bucket"
     : useRelevance ? relevance.orderSql : "ORDER BY min_price, shop_count DESC, bucket";
+  const review = options?.review === true;
+  const withOriginalTitles = review || readyAccountOnly;
+  const needle = options?.titleNeedle.normalize("NFKC").toLowerCase().trim().slice(0, 40) || "";
+  // The cheapest window may all be mislabeled. Sample across term, price rank,
+  // and a query-derived literal title token without inventing product aliases.
+  const selection = review ? `,
+    ordered AS (
+      SELECT *, ROW_NUMBER() OVER (${order}) AS review_rank,
+        COUNT(*) OVER () AS total FROM leads
+    ), stratified AS (
+      SELECT *, NTILE(10) OVER (ORDER BY review_rank) AS stratum,
+        ROW_NUMBER() OVER (PARTITION BY duration ORDER BY review_rank) AS term_rank,
+        CASE WHEN ? = '' THEN 0 ELSE INSTR(LOWER(raw_title), ?) END AS literal_hit
+      FROM ordered
+    ), sampled AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY stratum ORDER BY review_rank) AS stratum_rank,
+        ROW_NUMBER() OVER (PARTITION BY literal_hit > 0 ORDER BY review_rank) AS evidence_rank
+      FROM stratified
+    )
+    SELECT * FROM sampled
+    WHERE review_rank <= 22 OR (duration != '' AND term_rank <= 3)
+      OR (literal_hit > 0 AND evidence_rank <= 12) OR stratum_rank <= 2
+    ORDER BY review_rank LIMIT 72
+  ` : `SELECT *, COUNT(*) OVER () AS total FROM leads ${order} LIMIT ? OFFSET ?`;
   const { results } = await db.prepare(`
     WITH ranked AS (
       SELECT o.rowid AS rid, o.group_key, o.shop_id, o.price, ${SYNCED} AS synced,
@@ -230,13 +248,15 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
       FROM ranked GROUP BY bucket
     ), leads AS (
       SELECT a.*, o.group_key, o.clean_name AS display_name, o.brand_group, o.shop_category,
+        ${withOriginalTitles ? "o.raw_name AS raw_title," : ""}
         o.shop_id, s.shop_name AS lead_shop_name, s.shop_url, o.item_url,
         ${TYPE_SQL_EXPR} AS delivery, ${PLAN_SQL_EXPR} AS plan, o.attr_duration AS duration,
         o.attr_warranty AS warranty, ${SYNCED} AS synced_at, o.stock_count, o.stock_status
       FROM stats a JOIN offers o ON o.rowid = a.lead JOIN shops s ON s.id = o.shop_id
     )
-    SELECT *, COUNT(*) OVER () AS total FROM leads ${order} LIMIT ? OFFSET ?
-  `).bind(...values, ...(useRelevance ? relevance.params : []), PAGE_SIZE, (page - 1) * PAGE_SIZE).all<ResultRow>();
+    ${selection}
+  `).bind(...values, ...(useRelevance ? relevance.params : []),
+    ...(review ? [needle, needle] : [PAGE_SIZE, (page - 1) * PAGE_SIZE])).all<ResultRow>();
 
   const total = results[0]?.total ?? 0;
   if (!results.length && page > 1) throw new CatalogInputError("此页没有结果，请回到前一页");
@@ -262,5 +282,15 @@ export async function queryOffers(db: D1Database, args: Record<string, unknown>,
     items: rows.map(({ shopUrl, itemUrl, ...row }) => row),
     ...(total === 0 ? { hint: "没有符合全部条件的报价。调整条件重新查询时，请标明差异。" } : {}),
   });
-  return { content, items, total };
+  return { content, items, total, evidence: withOriginalTitles ? results.map((row, i) => ({
+    id: i + 1,
+    rawTitle: hideTelegramContacts(row.raw_title).replace(/(?:分销码|对接码|联系方式|微信)[：:].*$/u, "").slice(0, 220),
+    indexedTitle: rows[i].name.replace(/(?:分销码|对接码|联系方式|微信)[：:].*$/u, "").slice(0, 160),
+    indexedType: rows[i].type,
+    indexedPlan: rows[i].plan,
+    indexedDuration: rows[i].duration,
+    priceCny: items[i].minPrice,
+    observedStock: items[i].stockStatus,
+    observedAt: items[i].lastSyncedAt,
+  })) : undefined };
 }
