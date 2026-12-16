@@ -53,7 +53,8 @@
   pointer-events: none;
   transform-origin: 50% 92%;
 }
-.kun-pet[data-renderer="mobile"] .kun-mobile-ball {
+.kun-pet[data-renderer="mobile"] .kun-mobile-ball,
+.kun-pet[data-rear-view] .kun-mobile-ball {
   display: block;
   position: absolute;
   left: 26%;
@@ -88,6 +89,25 @@
   25% { transform: translate(-4%, -5%) rotate(-8deg); }
   75% { transform: translate(4%, -4%) rotate(7deg); }
 }
+
+/* Back view is a second complete image, not a mirrored face or SVG layer. */
+.kun-rear-art { display: none; }
+.kun-pet[data-action="rear-shoulder"] :is(.kun-play svg, .kun-mobile-art) {
+  transform: scaleX(var(--kun-turn, 1));
+  transform-origin: 50% 92%;
+}
+.kun-pet[data-rear-view] :is(.kun-play svg, .kun-mobile-art) { visibility: hidden; }
+.kun-pet[data-rear-view] .kun-rear-art {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: auto;
+  transform-origin: 50% 92%;
+  pointer-events: none;
+}
+.kun-pet[data-rear-view] .kun-mobile-ball { width: 30%; }
 
 .kun-hide {
   position: absolute;

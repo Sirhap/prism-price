@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="176" height="275" viewBox="0 0 176 275">
+  <!-- The pet's back: no eyes, beak, cheeks, or front zipper. Transparent, single-image sprite. -->
+  <ellipse cx="87" cy="266" rx="57" ry="5" fill="#2b2039" opacity=".34"/>
+  <g stroke="#211c24" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M49 240q12-5 24 3l1 10q-1 13-16 13l-10-1q-8-1-6-9z" fill="#3d3b40"/>
+    <path d="M101 244q11-6 23-4l7 13q5 10-6 12l-11 1q-13-1-15-10z" fill="#3d3b40"/>
+    <path d="M47 257q10 3 22 0m37 0q11 3 22-1" fill="none" stroke="#77717c" stroke-width="2"/>
+    <path d="M45 203h80q-1 24-10 47l-18 2-7-21-10 1-7 18-22-1q-8-23-6-46z" fill="#cfccd2"/>
+    <path d="M91 221l-1 10m-42-14q17 5 31 3m20 0q10 2 24-4" fill="none" stroke="#9b939f" stroke-width="2"/>
+    <path d="M56 216l12 1-1 9-8 1-4-5zm48 2l12-2v6l-4 5-8-1z" fill="#bcb6c0" stroke="#96909b" stroke-width="1.5"/>
+    <path d="M48 162q11-8 31-8h19q24-2 35 12l1 33q-10 20-50 20-35 0-47-15l3-29z" fill="#242329"/>
+    <path d="M44 172q-11 5-12 32l4 10 9-3 4-24m79-16q13 5 15 25l-2 14-9 4-6-7 1-23" fill="#302e36"/>
+    <path d="M39 187q4-9 12-11m77 1q7 4 10 13" fill="none" stroke="#d2ced7" stroke-width="2.3"/>
+    <path d="M55 175q10-11 29-11 21-1 32 10-5 12-22 23-6 4-10 0-17-8-29-22z" fill="#46414b"/>
+    <path d="M61 177q11 12 27 14 13-4 21-14" fill="none" stroke="#746d79" stroke-width="2"/>
+    <path d="M51 211q25 5 40 5 22 0 39-8" fill="none" stroke="#58535e" stroke-width="1.7"/>
+    <path d="M31 117q4-34 38-49l38-1 26 17 16 30-5 28q-4 18-24 28-30 9-63-1-17-5-23-21-5-14-3-31z" fill="#f5c854"/>
+    <path d="M37 144q9 14 31 16 25 6 60-1l-9 9q-30 11-56 2-20-5-26-20z" fill="#db9e44" stroke="none"/>
+    <path d="M13 98q14-27 37-40 12-7 25-9 12-5 26-3 23 1 40 20 14 16 22 37 6 14-5 28l-5 11-10-4-3 15-8-8-7 15-10-8-10 10-12-7-10 6-11-7-12 5-5-10-13 4-3-12-13 3-1-15-10 1 3-18-7 2z" fill="#aaa2b1"/>
+    <path d="M23 98q19-31 48-41 21-7 38-3 16 4 30 17-20-10-34-9-15 0-28 6-28 10-54 30z" fill="#c9c1ce" stroke="none"/>
+    <path d="M135 70q16 22 14 47-1 15-6 21l-3 15-8-8-7 15-10-8-10 10-12-7-10 6-11-7-12 5-5-10-13 4q12-8 19-11 31 13 63-10 15-12 11-62z" fill="#8b8195" stroke="none"/>
+    <path d="M45 80q-18 23-19 48m38-55q-16 24-16 56m32-53q-12 24-9 65m22-68q4 20 0 51m15-53q9 18 7 51m14-45q12 17 10 43" fill="none" stroke="#665e70" stroke-width="2.1"/>
+    <path d="M75 17q-7-7 3-7l10 3q-1-6 6-6 8 1 12 9 9 4 12 15 4 11-5 18-8 5-22 4-15 0-21-7-6-7-4-16 1-8 9-13z" fill="#ffdb58"/>
+    <path d="M74 33q3 10 16 11 13 2 25-6-1 8-10 12-21 6-33-4-4-4-5-8z" fill="#e7ac3f" stroke="none"/>
+    <path d="M79 25q5-10 16-10m9 13q2 7-7 9-7 2-10-3" fill="none" stroke="#d59c3d" stroke-width="2.2"/>
+    <path d="M111 34q7-1 9 4-1 5-7 6-3-2-2-10z" fill="#f6ad50" stroke-width="2"/>
+    <path d="M79 44q-9 1-10 5 5 4 14 2m20-1q9 4 13-1" fill="none" stroke="#37262e" stroke-width="2.5"/>
+  </g>
+</svg>

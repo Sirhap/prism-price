@@ -13,7 +13,11 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const sponsor = pet.querySelector(".kun-sponsor");
   const mobile = matchMedia("(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)");
-  let nextSponsor = performance.now() + 15000;
+  const sponsorFirstDelay = 7500;
+  const sponsorCooldown = 22500;
+  const sponsorNoAdRetry = 15000;
+  const sponsorDisplayTime = 4000;
+  let nextSponsor = performance.now() + sponsorFirstDelay;
   let drag = null;
   let timer;
   let nextAction = 0;
@@ -23,6 +27,57 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
   const rig = createBasketballRig(pet);
   const mobileBall = play.querySelector(".kun-mobile-ball");
   const mobileArt = play.querySelector(".kun-mobile-art");
+  const rearArt = play.querySelector(".kun-rear-art");
+  let rearLoading, rearAttempts = 0, rearGeneration = 0;
+
+  function loadRearArt() {
+    if (rearLoading) return rearLoading;
+    const url = new URL(rearArt.dataset.src, location.origin);
+    if (rearAttempts) url.searchParams.set("retry", String(rearAttempts));
+    rearAttempts += 1;
+    rearLoading = new Promise(resolve => {
+      rearArt.onload = () => resolve(true);
+      rearArt.onerror = () => resolve(false);
+      rearArt.src = url.href;
+    }).then(ready => {
+      rearArt.onload = rearArt.onerror = null;
+      if (!ready) {
+        rearArt.removeAttribute("src");
+        rearLoading = undefined;
+      }
+      return ready;
+    });
+    return rearLoading;
+  }
+
+  const easeTurn = t => {
+    const x = Math.max(0, Math.min(1, t));
+    return x * x * (3 - 2 * x);
+  };
+  const dip = (t, start, peak, end) =>
+    easeTurn((t - start) / (peak - start)) * easeTurn((end - t) / (end - peak));
+
+  function drawRear(elapsed, direction) {
+    const back = elapsed >= 280 && elapsed < 2100;
+    pet.toggleAttribute("data-rear-view", back);
+    if (back) {
+      const width = .14 + .86 * easeTurn(Math.min((elapsed - 280) / 260, (2100 - elapsed) / 220));
+      const first = dip(elapsed, 560, 780, 1080);
+      const second = dip(elapsed, 1120, 1430, 1820);
+      const lean = direction * (first - second * .84);
+      const down = 3.7 * (first + second);
+      rearArt.style.transform = `translate(${lean * 3.1}%, ${down}%) rotate(${lean * 11}deg) scaleX(${width})`;
+      mobileBall.style.top = `${64.4 + down * .45}%`;
+    } else {
+      const width = .14 + .86 * easeTurn(elapsed < 280 ? 1 - elapsed / 280 : (elapsed - 2100) / 300);
+      pet.style.setProperty("--kun-turn", String(width));
+    }
+  }
+
+  function canPlayRear() {
+    return !document.hidden && !reducedMotion.matches && !pet.hidden && pet.getClientRects().length &&
+      !document.querySelector("dialog[open], .modal:not([hidden]), .ai-panel:not([hidden])");
+  }
 
   function drawMobile(move, elapsed, direction) {
     const { x, y, front, angle, squash } = ballAt(move, elapsed, direction);
@@ -42,6 +97,7 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
   }
   const actions = [
     ["shoulder", "铁山靠！", "Shoulder pop!"],
+    ["rear-shoulder", "背影铁山靠！", "Back-view shoulder pop!"],
     ["shot", "看我跳投！", "Jump shot!"],
     ["cross", "左右换手！", "Crossover!"],
     ["tempo", "快、快……慢！", "Change of pace!"],
@@ -52,7 +108,7 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
   ];
 
   // 首轮先展示两个招牌动作，之后穿插运球。
-  const routine = ["shoulder", "shot", "cross", "behind", "shoulder", "spin", "shot", "tempo"];
+  const routine = ["shoulder", "shot", "cross", "behind", "shoulder", "spin", "shot", "tempo", "rear-shoulder"];
 
   function localize() {
     play.ariaLabel = L("和鸡哥玩篮球，可拖动换位置", "Play with Kun. Drag to move.");
@@ -76,17 +132,23 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
         positionSpeech();
         document.dispatchEvent(new Event("kun-sponsor"));
         if (!sponsor.hidden) {
-          nextSponsor = performance.now() + 45000;
-          timer = setTimeout(rest, 4000);
+          nextSponsor = performance.now() + sponsorCooldown;
+          timer = setTimeout(rest, sponsorDisplayTime);
           return;
         }
-        nextSponsor = performance.now() + 15000;
+        nextSponsor = performance.now() + sponsorNoAdRetry;
       }
       perform(routine[nextAuto++ % routine.length], "", true);
     }, delay);
   }
 
   function stop() {
+    rearGeneration += 1;
+    if (pet.dataset.action === "rear-shoulder") {
+      pet.removeAttribute("data-rear-view");
+      pet.style.removeProperty("--kun-turn");
+      rearArt.removeAttribute("style");
+    }
     clearTimeout(timer);
     clearTimeout(lookTimer);
     cancelAnimationFrame(animation);
@@ -122,15 +184,31 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
       timer = setTimeout(rest, 2500);
       return;
     }
+    const rear = action === "rear-shoulder";
     const draw = pet.dataset.renderer === "mobile" ? drawMobile : rig.draw;
-    const start = performance.now();
-    function tick(now) {
-      const elapsed = now - start;
-      if (elapsed >= length) return rest();
-      draw(action, elapsed, onRight ? -1 : 1);
+    const begin = () => {
+      const start = performance.now();
+      function tick(now) {
+        const elapsed = now - start;
+        if (elapsed >= length || (rear && !canPlayRear())) return rest();
+        if (rear) drawRear(elapsed, onRight ? -1 : 1);
+        else draw(action, elapsed, onRight ? -1 : 1);
+        animation = requestAnimationFrame(tick);
+      }
       animation = requestAnimationFrame(tick);
-    }
-    animation = requestAnimationFrame(tick);
+    };
+    if (!rear) return begin();
+    if (!canPlayRear()) return rest();
+    const current = rearGeneration;
+    // Keep the front visible until the back view has arrived. A new action,
+    // a hidden pet or a layout change invalidates delayed asset callbacks.
+    timer = setTimeout(rest, 1500);
+    void loadRearArt().then(ready => {
+      if (current !== rearGeneration) return;
+      if (!ready || !canPlayRear()) return rest();
+      clearTimeout(timer);
+      begin();
+    });
   }
 
   let visibilityRequest = 0;
@@ -253,7 +331,7 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
     gaze.setAttribute("visibility", "hidden");
   }
   window.addEventListener("pointermove", (event) => {
-    if (pet.dataset.renderer !== "desktop" || event.pointerType !== "mouse" || frame || drag || pet.hidden || pet.dataset.hoops || reducedMotion.matches) return;
+    if (pet.dataset.action === "rear-shoulder" || pet.dataset.renderer !== "desktop" || event.pointerType !== "mouse" || frame || drag || pet.hidden || pet.dataset.hoops || reducedMotion.matches) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       if (drag || pet.hidden || pet.dataset.hoops || reducedMotion.matches) return;

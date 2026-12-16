@@ -8,12 +8,13 @@ const origin = "http://127.0.0.1:9107";
 const publicDir = resolve(__dirname, "../public");
 const mobileArt = "/kun-pet-mobile.png";
 const desktopArt = "/kun-pet.webp";
+const rearArt = "/kun-pet-mobile-back.svg";
 const files = ["/kun-pet.js", "/kun-basketball.mjs", mobileArt];
 const phoneKey = "ldxp_kun_phone_hidden";
 const desktopKey = "ldxp_kun_hidden";
 const wait = () => { let resolve; const promise = new Promise(fn => { resolve = fn; }); return { promise, resolve }; };
 
-async function fixture(browser, { photoGate, failPhoto = false, collapsed = false, width = 320, height = 568, mobile = true, csp = false, dark = false, reducedMotion = "reduce" } = {}) {
+async function fixture(browser, { photoGate, failPhoto = false, collapsed = false, width = 320, height = 568, mobile = true, csp = false, dark = false, reducedMotion = "reduce", rearGate } = {}) {
   const context = await browser.newContext({
     viewport: { width, height }, isMobile: mobile, hasTouch: mobile, locale: "zh-CN", reducedMotion,
   });
@@ -33,6 +34,10 @@ async function fixture(browser, { photoGate, failPhoto = false, collapsed = fals
     if (url.pathname === mobileArt) {
       if (failPhoto) { failPhoto = false; return route.fulfill({ status: 503, body: "temporary failure" }); }
       if (photoGate) { const { started, release } = photoGate; started.resolve(); return release.promise.then(() => file(route, url)); }
+    }
+    if (url.pathname === rearArt && rearGate) {
+      rearGate.started.resolve();
+      return rearGate.release.promise.then(() => file(route, url));
     }
     return file(route, url, csp);
   });
@@ -69,6 +74,12 @@ async function assertArtPainted(page) {
   const art = page.locator("#kun-mobile-art");
   assert(await art.isVisible(), "mobile must use the standalone raster");
   assert(!(await page.locator("#kunPet .kun-play svg").isVisible()), "mobile fell back to SVG");
+  // WebKit can report the element visible before the async raster reaches
+  // the compositor. Use the decoded image and a paint turn for both snapshots.
+  await art.evaluate(async img => {
+    await img.decode();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   const rect = await art.boundingBox();
   assert(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= (await state(page)).viewport,
     "sprite extends outside the viewport");
@@ -130,6 +141,16 @@ async function assertSwipeFits(page, direction) {
 }
 
 async function openTools(page) { await page.goto(origin + "/?mode=tools", { waitUntil: "domcontentloaded" }); }
+
+async function selectRear(page) {
+  const play = page.locator("#kunPet .kun-play");
+  await play.click();
+  assert.equal(await page.locator("#kunPet").getAttribute("data-action"), "shoulder");
+  // This is the next single-click action, not the existing double-tap Easter egg.
+  await page.waitForTimeout(385);
+  await play.click();
+  assert.equal(await page.locator("#kunPet").getAttribute("data-action"), "rear-shoulder");
+}
 
 (async () => {
   const browser = process.env.KUN_ENGINE === "webkit"
@@ -247,5 +268,70 @@ async function openTools(page) { await page.goto(origin + "/?mode=tools", { wait
       assert.deepEqual(larger.errors, []);
       console.log("Tablet/desktop and phone keep independent visibility preferences.");
     } finally { await larger.context.close(); }
+
+    for (const mobile of [true, false]) {
+      const theatre = await fixture(browser, {
+        width: mobile ? 390 : 1280, height: 844, mobile, dark: true, csp: true, reducedMotion: "no-preference",
+      });
+      try {
+        const { page } = theatre;
+        await openTools(page);
+        await page.locator("#kunPet").waitFor();
+        assert(!theatre.requests.includes(rearArt), "rear art downloaded before the user's action");
+        await selectRear(page);
+        const rear = page.locator(".kun-rear-art");
+        const front = page.locator(mobile ? "#kun-mobile-art" : "#kunPet .kun-play svg");
+        await rear.waitFor();
+        assert(!(await front.isVisible()), "front art stayed visible in the back view");
+        assert.equal(await rear.evaluate(img => img.naturalWidth), 176);
+        const firstPose = await rear.getAttribute("style");
+        await page.waitForFunction(previous => {
+          const img = document.querySelector(".kun-rear-art");
+          return !!img.style.transform && img.getAttribute("style") !== previous;
+        }, firstPose);
+        const box = await page.locator("#kunPet").boundingBox();
+        const viewport = page.viewportSize();
+        assert(box.x >= 0 && box.x + box.width <= viewport.width && box.y >= 0 && box.y + box.height <= viewport.height);
+        await rear.waitFor({ state: "hidden" });
+        await front.waitFor();
+        assert.equal(theatre.requests.filter(url => url === rearArt).length, 1);
+        assert.deepEqual(theatre.errors, []);
+        console.log(`${mobile ? "Mobile" : "Desktop"}: original shoulder, real rear portrait and motion, then front returns.`);
+      } finally { await theatre.context.close(); }
+    }
+
+    const rearGate = { started: wait(), release: wait() };
+    const interrupted = await fixture(browser, { width: 390, height: 844, rearGate, reducedMotion: "no-preference" });
+    try {
+      const { page } = interrupted;
+      await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
+      await page.locator("#kunPet").waitFor();
+      await selectRear(page);
+      await rearGate.started.promise;
+      assert(await page.locator("#kun-mobile-art").isVisible(), "blank during rear download");
+      await page.locator(".ph-ai").click();
+      await page.locator("#kunPet").waitFor({ state: "hidden" });
+      // Rotate with the rear image pending; the obsolete action cannot bring up a back view.
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.locator(".ph-nav").waitFor({ state: "detached" });
+      rearGate.release.resolve();
+      await page.locator("#aiAssistantClose").click();
+      await page.locator('#kunPet[data-renderer="desktop"] svg').waitFor();
+      assert(!(await page.locator(".kun-rear-art").isVisible()));
+      assert.equal(await page.locator("#kunPet").getAttribute("data-action"), null);
+      assert.deepEqual(interrupted.errors, []);
+      console.log("A pending rear art load leaves the front intact and cannot replay after AI/rotation.");
+    } finally { rearGate.release.resolve(); await interrupted.context.close(); }
+
+    const reduced = await fixture(browser, { width: 390, height: 844 });
+    try {
+      await openTools(reduced.page);
+      await reduced.page.locator("#kunPet").waitFor();
+      await selectRear(reduced.page);
+      assert(await reduced.page.locator("#kun-mobile-art").isVisible());
+      assert(!(await reduced.page.locator(".kun-rear-art").isVisible()));
+      assert(!reduced.requests.includes(rearArt), "reduced motion should not download a rear animation");
+      console.log("Reduced motion preserves the text-only action and makes no rear-art request.");
+    } finally { await reduced.context.close(); }
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
