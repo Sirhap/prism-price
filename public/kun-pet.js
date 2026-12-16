@@ -112,21 +112,32 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
     animation = requestAnimationFrame(tick);
   }
 
-  function setHidden(hidden) {
-    window.PrismHome.setPetWanted(!hidden);
-    if (!hidden) window.PrismHome.installPetArt();
-    pet.hidden = hidden;
+  let visibilityRequest = 0;
+  async function restoreVisibility(action) {
+    const request = ++visibilityRequest;
+    if (!window.PrismHome.petWanted()) {
+      pet.hidden = true;
+      stop();
+      return;
+    }
+    if (pet.hidden) {
+      const ready = await window.PrismHome.installPetArt();
+      // Closing or rotating during a slow download supersedes this update.
+      if (!ready || request !== visibilityRequest || !window.PrismHome.petWanted()) return;
+      pet.hidden = false;
+    }
+    if (action) perform(action);
+    else schedule(1200);
   }
 
-  function restoreVisibility() {
-    const wanted = window.PrismHome.petWanted();
-    if (wanted) window.PrismHome.installPetArt();
-    pet.hidden = !wanted;
+  function setWanted(wanted, action) {
+    window.PrismHome.setPetWanted(wanted);
+    void restoreVisibility(action);
   }
+
   document.addEventListener("kun-toggle", () => {
-    stop();
-    setHidden(!pet.hidden);
-    if (!pet.hidden) perform("cross");
+    const wanted = !window.PrismHome.petWanted();
+    setWanted(wanted, wanted ? "cross" : undefined);
   });
   document.addEventListener("kun-favorite", () => {
     if (mobile.matches && !pet.hidden && !drag) perform("love", L("收藏好啦！", "Saved!"));
@@ -142,22 +153,21 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
   }, { passive: true });
 
   mobile.addEventListener("change", () => {
-    restoreVisibility();
-    rest();
+    stop();
+    pet.classList.remove("is-scrolling");
+    void restoreVisibility();
   });
-  restoreVisibility();
+  window.addEventListener("online", () => { if (pet.hidden) void restoreVisibility(); });
+  void restoreVisibility();
 
   document.addEventListener("visibilitychange", rest);
   reducedMotion.addEventListener("change", rest);
-  schedule(1200);
   hide.addEventListener("click", () => {
-    stop();
-    setHidden(true);
+    setWanted(false);
     showToast(L("鸡哥休息啦，点页脚「练习时长两年半」可以唤回。", "Kun is resting. Tap “2.5 Years Training” in the footer to bring him back."));
   });
   document.addEventListener("kun-play", (event) => {
-    if (pet.hidden) setHidden(false);
-    perform(event.detail.secret ? "dance" : "cross");
+    setWanted(true, event.detail?.secret ? "dance" : "cross");
   });
 
   // 比价栏会随语言、商品数量和窗口宽度换行，按实际占用高度让位。

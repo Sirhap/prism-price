@@ -143,7 +143,8 @@
       else localStorage.setItem(key, "1");
     } catch { /* Keep the in-page preference. */ }
   }
-  let petBoot, petAction;
+  let petBoot, petAction, petArt;
+  let petArtAttempts = 0;
   function loadPet() {
     if (!petWanted() || petBoot || window.prismPetLoaded) return;
     petBoot = loadAsset("pet").then(() => {
@@ -157,8 +158,43 @@
       pet.hidden = true;
     }).finally(() => { petBoot = undefined; });
   }
+  function applyPetArt(source) {
+    return new Promise((resolve, reject) => {
+      const controller = new AbortController();
+      petImage.addEventListener("load", () => {
+        controller.abort();
+        resolve(true);
+      }, { signal: controller.signal });
+      petImage.addEventListener("error", () => {
+        controller.abort();
+        petImage.removeAttribute("href");
+        reject(new Error("Could not decode the pet art"));
+      }, { signal: controller.signal });
+      petImage.setAttribute("href", source);
+    });
+  }
   function installPetArt() {
-    if (petWanted() && !petImage.hasAttribute("href")) petImage.setAttribute("href", assets.petImage);
+    if (petArt) return petArt;
+    const url = new URL(assets.petImage, location.origin);
+    if (petArtAttempts) url.searchParams.set("retry", String(petArtAttempts));
+    petArtAttempts += 1;
+    // All SVG layers read the same in-memory image. Switching from a
+    // hidden figure to animated <use> layers must not download it again.
+    petArt = fetch(url, { mode: "same-origin" }).then(response => {
+      if (!response.ok) throw new Error("Could not load the pet art");
+      return response.blob();
+    }).then(blob => {
+      const art = URL.createObjectURL(blob);
+      return applyPetArt(art).catch(() => {
+        URL.revokeObjectURL(art);
+        // A stricter img-src may accept this same-origin image but not blob:.
+        return applyPetArt(url.href);
+      });
+    }).catch(() => {
+      petArt = undefined;
+      return false;
+    });
+    return petArt;
   }
   document.addEventListener("kun-toggle", () => {
     if (window.prismPetLoaded) return;
