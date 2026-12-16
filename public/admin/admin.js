@@ -47,6 +47,14 @@ const groupOfPanel = key => Object.keys(panelGroups).find(group => panelGroups[g
 function renderPanelTabs(group, key) {
   const tabs = $('#panelTabs'), { panels } = panelGroups[group];
   tabs.hidden = panels.length < 2;
+  if (tabs.dataset.group === group) {
+    for (const tab of tabs.children) {
+      if (tab.dataset.panel === key) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
+    return;
+  }
+  tabs.dataset.group = group;
   tabs.replaceChildren(...(panels.length < 2 ? [] : panels.map(panel => {
     const tab = document.createElement('button');
     tab.type = 'button';
@@ -57,22 +65,29 @@ function renderPanelTabs(group, key) {
     return tab;
   })));
 }
-const panelLoaded = { overview: false, visits: false, catalog: false, sync: false };
-let activePanel = 'overview';
+const panelLoaded = { overview: false, visits: false, catalog: false, sync: false, ranking: false, sponsors: false };
+const pendingPanels = new Map();
+let dashboardScope = 0;
+let activePanel;
 let visitRangeQuery = '';
-let visitLoading = null;
+let visitRequest;
 let appliedVisitRange;
 
 function message(text, error = false) { clearTimeout(noticeTimer); notice.textContent=text;notice.dataset.error=String(error);notice.hidden=false; if(!error) noticeTimer=setTimeout(()=>notice.hidden=true,4500); }
 function ensurePanelData(key) {
-  if (key === 'visits' && !panelLoaded.visits) loadVisits().catch(err => message(err.message, true));
-  else if (key === 'catalog' && !panelLoaded.catalog) loadCatalog().catch(err => message(err.message, true));
-  else if (key === 'sync' && !panelLoaded.sync) loadSyncRuns().catch(err => message(err.message, true));
-  else if (key === 'sponsors') loadSponsors().catch(err => message(err.message, true));
+  const loaders = { visits: loadVisits, catalog: loadCatalog, sync: loadSyncRuns, ranking: loadShops, sponsors: loadSponsors };
+  if (loaders[key] && (key === 'sponsors' || !panelLoaded[key])) {
+    loaders[key]().catch(err => message(err.message, true));
+  }
 }
 function selectPanel(key, trigger) {
   const oldPanel = activePanel;
-  if (!panelMeta[key]) key = 'overview';
+  if (!Object.hasOwn(panelMeta, key)) key = 'overview';
+  if (key === oldPanel) {
+    // Do not replace the focused tab, rewrite the hash or reload an already-shown panel.
+    if (!$('#dashboard').hidden && !panelLoaded[key]) ensurePanelData(key);
+    return;
+  }
   activePanel = key;
   document.querySelectorAll('.admin-panel').forEach(panel => panel.hidden = panel.id !== `panel-${key}`);
   const group = groupOfPanel(key);
@@ -98,8 +113,8 @@ document.addEventListener('click', e => {
   if (button) selectPanel(button.dataset.panel, button);
 });
 window.addEventListener('hashchange',()=>selectPanel(location.hash.slice(1)));
-async function api(path,data) {
-  const options = { cache: 'no-store' };
+async function api(path,data,signal) {
+  const options = { cache: 'no-store', signal };
   if (data !== undefined) {
     options.method = 'POST';
     if (data instanceof FormData) options.body = data;
@@ -108,8 +123,56 @@ async function api(path,data) {
       options.body = JSON.stringify(data);
     }
   }
-  const res=await fetch(path,options);
-  const result=await res.json();if(!res.ok)throw new Error(result.error||'请求失败');return result;
+  const res = await fetch(path, options);
+  const result = await res.json();
+  if (!res.ok) throw Object.assign(new Error(result.error || '请求失败'), { code: result.code });
+  return result;
+}
+// Share only a request that is still running; explicit refresh after settlement still goes to the server.
+function onceWhilePending(key, action) {
+  if (pendingPanels.has(key)) return pendingPanels.get(key);
+  const scope = dashboardScope;
+  const request = Promise.resolve().then(() => action(scope)).finally(() => {
+    if (pendingPanels.get(key) === request) pendingPanels.delete(key);
+  });
+  pendingPanels.set(key, request);
+  return request;
+}
+// Search/filter panels have one active read. Different filters or completed writes supersede it.
+function latestPanelRead() {
+  let current;
+  const read = (path, apply, { fresh = false } = {}) => {
+    if (!fresh && current?.path === path) return current.request;
+    current?.controller.abort();
+    const controller = new AbortController();
+    const entry = { path, controller };
+    current = entry;
+    entry.request = api(path, undefined, controller.signal).then(data => {
+      if (current === entry) return apply(data);
+    }).catch(error => {
+      if (current === entry && error.name !== 'AbortError') throw error;
+    }).finally(() => {
+      if (current === entry) current = undefined;
+    });
+    return entry.request;
+  };
+  read.cancel = () => {
+    const removed = current;
+    current = undefined;
+    removed?.controller.abort();
+  };
+  return read;
+}
+const readShops = latestPanelRead();
+const readSponsors = latestPanelRead();
+const readOverview = latestPanelRead();
+function resetDashboardReads() {
+  dashboardScope += 1;
+  activePanel = undefined;
+  pendingPanels.clear();
+  for (const key of Object.keys(panelLoaded)) panelLoaded[key] = false;
+  for (const read of [readShops, readSponsors, readOverview]) read.cancel();
+  resetVisits();
 }
 function submitForm(selector,action) {
   $(selector).addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type=submit]');if(button.disabled)return;const label=button.textContent;button.disabled=true;button.textContent='处理中…';form.setAttribute('aria-busy','true');try{await action(form);}catch(err){message(err.message,true);}finally{button.textContent=label;button.disabled=false;form.removeAttribute('aria-busy');}});
@@ -159,6 +222,7 @@ function jumpToRanking({ filter = 'all', sync = 'all', stock = 'all', system = '
   if ($('#rankStockFilter')) $('#rankStockFilter').value = stock;
   if ($('#rankSystemFilter')) $('#rankSystemFilter').value = system;
   page = 1;
+  // Only the chosen filter should load, including when ranking opens for the first time.
   selectPanel('ranking');
   loadShops().catch(err => message(err.message, true));
 }
@@ -264,13 +328,15 @@ function renderCrawlerAccess(access) {
     button.setAttribute('aria-label', `${button.textContent} ${ip}`);
     button.addEventListener('click', async () => {
       if (!blocked && !confirm(`拉黑 ${ip}？该 IP 上的所有客户端将无法访问公开页面和公开 API。`)) return;
+      const scope = dashboardScope;
       button.disabled = true;
       try {
         await api('/api/control/crawler-block', { ip, blocked: !blocked });
-        await loadVisits(visitRangeQuery, true);
-        message(blocked ? `已解除 ${ip} 的手动拉黑，自动拦截仍生效` : `已手动拉黑 ${ip}`);
+        if (scope !== dashboardScope) return;
+        await loadVisits(visitRequest?.query ?? visitRangeQuery, true);
+        if (scope === dashboardScope) message(blocked ? `已解除 ${ip} 的手动拉黑，自动拦截仍生效` : `已手动拉黑 ${ip}`);
       } catch (err) {
-        message(err.message, true);
+        if (scope === dashboardScope) message(err.message, true);
       } finally {
         button.disabled = false;
       }
@@ -655,49 +721,91 @@ function renderOverview(data) {
     }
   }
 }
-async function loadOverview() {
-  try {
-    const data = await api('/api/control/overview?lite=1');
-    panelLoaded.overview = true;
+function loadOverview(options) {
+  return readOverview('/api/control/overview?lite=1', data => {
     renderOverview(data);
-  } catch {
+    panelLoaded.overview = true;
+  }, options).catch(error => {
     $('#metricVisits').textContent = '暂不可用';
-  }
+    throw error;
+  });
 }
-async function loadVisits(query = visitRangeQuery, force = false) {
-  if (visitLoading) {
-    if (!force) return;
-    try { await visitLoading; } catch {}
-    return loadVisits(visitRangeQuery, true);
-  }
+function setVisitsBusy(busy) {
   const form = $('#visitRangeForm');
-  const apply = form.querySelector('button[type=submit]');
-  const refresh = $('#refreshVisits');
-  apply.disabled = refresh.disabled = true;
-  form.setAttribute('aria-busy', 'true');
-  try {
-    visitLoading = api(`/api/control/visits${query ? `?${query}` : ''}`);
-    const data = await visitLoading;
+  form.querySelector('button[type=submit]').disabled = $('#refreshVisits').disabled = busy;
+  if (busy) form.setAttribute('aria-busy', 'true');
+  else form.removeAttribute('aria-busy');
+}
+function resetVisits() {
+  const previous = visitRequest;
+  visitRequest = undefined;
+  previous?.controller.abort();
+  visitRangeQuery = '';
+  appliedVisitRange = undefined;
+  setVisitsBusy(false);
+  const form = $('#visitRangeForm');
+  form.reset();
+  const custom = $('#visitCustomRange');
+  custom.hidden = custom.disabled = true;
+  form.elements.from.removeAttribute('max');
+  form.elements.to.removeAttribute('max');
+  // Password changes show the dashboard again without reloading the page.
+  // Clear the previous session's report, including IP logs, rather than just hiding it.
+  for (const id of ['visitUniqueStats', 'visitSummaryStats', 'visitTrendChart', 'visitBrowserBreakdown', 'crawlerBlocklist']) {
+    $('#' + id).replaceChildren();
+  }
+  for (const id of ['visitHistory', 'visitGeoBreakdown', 'visitDeviceBreakdown', 'visitRecentLogs', 'crawlerAccessLogs']) {
+    $('#' + id).textContent = '正在加载…';
+  }
+  $('#visitRangeStatus').textContent = '正在加载日期范围…';
+  $('#visitSampleHint').textContent = '按筛选范围内的访问日志聚合';
+  $('#visitLogsHint').textContent = '按访问时间倒序展示筛选范围内的最新 50 条';
+  $('#crawlerBlocklistTitle').textContent = '手动 IP 黑名单';
+}
+function loadVisits(query = visitRangeQuery,
+                    fresh = false) {
+  // A repeated tab click must not replace a pending custom range with the default range.
+  if (!fresh && visitRequest) return visitRequest.promise;
+  const previous = visitRequest;
+  const entry = { query, controller: new AbortController() };
+  visitRequest = entry;
+  previous?.controller.abort();
+  setVisitsBusy(true);
+  entry.promise = api(`/api/control/visits${query ? `?${query}` : ''}`, undefined, entry.controller.signal).then(data => {
+    // A completed response can race cancellation; only the current request may render or release the controls.
+    if (visitRequest !== entry) return false;
     renderVisitsPanel(data);
     visitRangeQuery = query;
     appliedVisitRange = data.insightRange;
+    const form = $('#visitRangeForm');
     form.elements.from.max = form.elements.to.max = data.today;
     panelLoaded.visits = true;
-  } finally {
-    form.removeAttribute('aria-busy');
-    apply.disabled = refresh.disabled = false;
-    visitLoading = null;
-  }
+    return true;
+  }).catch(error => {
+    if (visitRequest === entry && error.name !== 'AbortError') throw error;
+    return false;
+  }).finally(() => {
+    if (visitRequest !== entry) return;
+    visitRequest = undefined;
+    setVisitsBusy(false);
+  });
+  return entry.promise;
 }
-async function loadCatalog() {
-  const data = await api('/api/control/catalog');
-  panelLoaded.catalog = true;
-  renderCatalogPanel(data);
+function loadCatalog() {
+  return onceWhilePending('catalog', async scope => {
+    const data = await api('/api/control/catalog');
+    if (scope !== dashboardScope) return;
+    renderCatalogPanel(data);
+    panelLoaded.catalog = true;
+  });
 }
-async function loadSyncRuns() {
-  const data = await api('/api/control/sync-runs');
-  panelLoaded.sync = true;
-  renderSyncRunsPanel(data);
+function loadSyncRuns() {
+  return onceWhilePending('sync', async scope => {
+    const data = await api('/api/control/sync-runs');
+    if (scope !== dashboardScope) return;
+    renderSyncRunsPanel(data);
+    panelLoaded.sync = true;
+  });
 }
 function updateMetrics(data) {
   if ($('#metricFavorites')) $('#metricFavorites').textContent = data.favoritesEnabled ? '已开启' : '已关闭';
@@ -821,65 +929,108 @@ function shopRow(shop) {
  const panel=document.createElement('div');panel.className='shop-editor';panel.hidden=true;
  panel.id = `shop-editor-${++shopEditorSequence}`;
  edit.setAttribute('aria-controls', panel.id);
- const title=document.createElement('div');title.className='shop-editor-title';title.textContent='店铺运行档案与设置';title.tabIndex=-1;
- const detailGrid=document.createElement('div');detailGrid.className='shop-detail-grid';
- const offerText=Number(offerStats.offerCount||0)>0?`${Number(offerStats.offerCount).toLocaleString()} 条报价 · ${Number(offerStats.brandCount||0)} 品牌 · 低库存 ${Number(offerStats.lowStockCount||0)}`:'暂无在售报价';
- const priceText=offerStats.minPrice!=null?`¥${formatPriceNum(offerStats.minPrice)} ~ ¥${formatPriceNum(offerStats.maxPrice)}（均价 ¥${formatPriceNum(offerStats.avgPrice)}）`:'暂无报价区间';
- const visibilityText=`销量 ${shop.salesVisible===false?'隐藏':(shop.salesCount!=null?Number(shop.salesCount).toLocaleString():'未披露')} · 保证金 ${shop.depositVisible===false?'隐藏':(shop.depositMoney!=null&&String(shop.depositMoney).trim()?formatMoneyText(shop.depositMoney):'未披露')}`;
- const detailItems=[
-  ['前台 / 人工排名', `前台 #${shop.rank || '—'} · 人工 #${shop.manualRank || '—'}`, true],
-  ['最近同步', `${syncLabel} · ${date && Number.isFinite(date.getTime()) ? formatBjTime(shop.lastSyncedAt) : '尚未同步'}`, true],
-  ['收录时间',formatBjTime(shop.createdAt)],
-  ['下次计划同步',shop.nextSyncAt?formatBjTime(shop.nextSyncAt):'随定时批次调度'],
-  ['销量与保证金',visibilityText],
-  ['在售报价概览',offerText],
-  ['价格区间与均价',priceText],
-  ['健康状态与 ID',`失败 ${Number(shop.consecutiveFailures||0)} 次 · 无货 ${Number(shop.staleDays||0)} 天 · ID ${shop.id}`],
- ];
- for(const [k,v,mobileOnly] of detailItems){const cell=document.createElement('div');cell.className='shop-detail-item';if(mobileOnly)compactShopOnly(cell);const label=document.createElement('small');label.textContent=k;const val=document.createElement('span');val.textContent=v;cell.append(label,val);detailGrid.append(cell);}
- let errorBanner=null;
- if(shop.lastError){errorBanner=document.createElement('div');errorBanner.className='shop-error-banner';errorBanner.textContent=`最近同步报错：${shop.lastError}`;}
- const form=document.createElement('form');form.className='shop-editor-form';
- function field(label,type,value,placeholder){const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement('input');input.type=type;input.value=value;input.placeholder=placeholder||'';wrap.append(input);return [wrap,input];}
- const [rankLabel,rank]=field('人工排名','number',shop.manualRank??'','自然排名');rank.min='1';rank.max='1000000';
- const [codeLabel,code]=field('分销码 / 对接码','text',shop.integrationCode||'','未填写');code.maxLength=128;
- const [countLabel,count]=field('收藏数量','number',shop.favoriteCount??0,'');count.min='0';count.max='1000000000';count.required=true;
- const help=document.createElement('p');help.className='shop-editor-help';help.textContent='排名数字越小越靠前；店名或简介公开标注的对接码优先。';
- const buttons=document.createElement('div');buttons.className='shop-editor-footer';const cancel=document.createElement('button');cancel.type='button';cancel.className='btn btn-secondary';cancel.textContent='取消';const save=document.createElement('button');save.type='submit';save.className='btn btn-primary';save.textContent='保存修改';buttons.append(cancel,save);
- form.append(rankLabel,codeLabel,countLabel,help,buttons);
- if(errorBanner)panel.append(title,detailGrid,errorBanner,form);else panel.append(title,detailGrid,form);
+ let editor;
+ function buildEditor() {
+  const title=document.createElement('div');title.className='shop-editor-title';title.textContent='店铺运行档案与设置';title.tabIndex=-1;
+  const detailGrid=document.createElement('div');detailGrid.className='shop-detail-grid';
+  const offerText=Number(offerStats.offerCount||0)>0?`${Number(offerStats.offerCount).toLocaleString()} 条报价 · ${Number(offerStats.brandCount||0)} 品牌 · 低库存 ${Number(offerStats.lowStockCount||0)}`:'暂无在售报价';
+  const priceText=offerStats.minPrice!=null?`¥${formatPriceNum(offerStats.minPrice)} ~ ¥${formatPriceNum(offerStats.maxPrice)}（均价 ¥${formatPriceNum(offerStats.avgPrice)}）`:'暂无报价区间';
+  const visibilityText=`销量 ${shop.salesVisible===false?'隐藏':(shop.salesCount!=null?Number(shop.salesCount).toLocaleString():'未披露')} · 保证金 ${shop.depositVisible===false?'隐藏':(shop.depositMoney!=null&&String(shop.depositMoney).trim()?formatMoneyText(shop.depositMoney):'未披露')}`;
+  const detailItems=[
+   ['前台 / 人工排名', `前台 #${shop.rank || '—'} · 人工 #${shop.manualRank || '—'}`, true],
+   ['最近同步', `${syncLabel} · ${date && Number.isFinite(date.getTime()) ? formatBjTime(shop.lastSyncedAt) : '尚未同步'}`, true],
+   ['收录时间',formatBjTime(shop.createdAt)],
+   ['下次计划同步',shop.nextSyncAt?formatBjTime(shop.nextSyncAt):'随定时批次调度'],
+   ['销量与保证金',visibilityText],
+   ['在售报价概览',offerText],
+   ['价格区间与均价',priceText],
+   ['健康状态与 ID',`失败 ${Number(shop.consecutiveFailures||0)} 次 · 无货 ${Number(shop.staleDays||0)} 天 · ID ${shop.id}`],
+  ];
+  for(const [k,v,mobileOnly] of detailItems){const cell=document.createElement('div');cell.className='shop-detail-item';if(mobileOnly)compactShopOnly(cell);const label=document.createElement('small');label.textContent=k;const val=document.createElement('span');val.textContent=v;cell.append(label,val);detailGrid.append(cell);}
+  let errorBanner=null;
+  if(shop.lastError){errorBanner=document.createElement('div');errorBanner.className='shop-error-banner';errorBanner.textContent=`最近同步报错：${shop.lastError}`;}
+  const form=document.createElement('form');form.className='shop-editor-form';
+  function field(label,type,value,placeholder){const wrap=document.createElement('label');wrap.textContent=label;const input=document.createElement('input');input.type=type;input.value=value;input.placeholder=placeholder||'';wrap.append(input);return [wrap,input];}
+  const [rankLabel,rank]=field('人工排名','number',shop.manualRank??'','自然排名');rank.min='1';rank.max='1000000';
+  const [codeLabel,code]=field('分销码 / 对接码','text',shop.integrationCode||'','未填写');code.maxLength=128;
+  const [countLabel,count]=field('收藏数量','number',shop.favoriteCount??0,'');count.min='0';count.max='1000000000';count.required=true;
+  const help=document.createElement('p');help.className='shop-editor-help';help.textContent='排名数字越小越靠前；店名或简介公开标注的对接码优先。';
+  const buttons=document.createElement('div');buttons.className='shop-editor-footer';const cancel=document.createElement('button');cancel.type='button';cancel.className='btn btn-secondary';cancel.textContent='取消';const save=document.createElement('button');save.type='submit';save.className='btn btn-primary';save.textContent='保存修改';buttons.append(cancel,save);
+  form.append(rankLabel,codeLabel,countLabel,help,buttons);
+  if(errorBanner)panel.append(title,detailGrid,errorBanner,form);else panel.append(title,detailGrid,form);
+  cancel.addEventListener('click',()=>{rank.value=shop.manualRank??'';code.value=shop.integrationCode||'';count.value=shop.favoriteCount??0;panel.hidden=true;edit.setAttribute('aria-expanded','false');edit.focus();});
+  form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;save.textContent='保存中…';try{await api('/api/control/shop-details',{shopId:shop.id,integrationCode:code.value.trim(),favoriteCount:Number(count.value),manualRank:rank.value?Number(rank.value):null});message('店铺设置已保存');await loadShops({ fresh: true });}catch(err){message(`保存未完成：${err.message}，请重试`,true);save.disabled=false;save.textContent='重试保存';}});
+  const more=document.createElement('div');more.className='shop-manage-more';
+  const copy=document.createElement('button');copy.type='button';copy.textContent='复制网址';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(shop.shopUrl);message('店铺网址已复制');}catch{message('复制失败，请手动复制网址',true);}});more.append(copy);
+  if(browserSupported(shop.shopUrl)){const syncButton=document.createElement('button');syncButton.type='button';syncButton.textContent='同步此店';syncButton.addEventListener('click',async()=>{syncButton.disabled=true;syncButton.textContent='同步中…';try{const {syncShopFromBrowser}=await import('/browser-shop-preview.mjs');const result=await syncShopFromBrowser(shop.id,shop.shopUrl);message(`同步完成：${result.result.itemCount} 件商品`);await loadShops({ fresh: true });}catch(err){message(`同步失败：${err.message}`,true);syncButton.disabled=false;syncButton.textContent='重试同步';}});more.append(syncButton);}
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'danger-link';
+  remove.textContent = '删除店铺';
+  remove.addEventListener('click', async () => {
+    if (!confirm(`确定删除“${shop.shopName}”？该操作会删除店铺、商品和历史记录。`)) return;
+    remove.disabled = true;
+    try {
+      await api('/api/control/delete-shop', { shopId: shop.id });
+      message('店铺已删除');
+      await loadShops({ fresh: true });
+    } catch (error) {
+      message(error.message, true);
+      remove.disabled = false;
+      if (error.code === 'SHOP_CHANGED_RETRY') {
+        remove.textContent = '重试删除';
+        remove.focus();
+      }
+    }
+  });
+  more.append(remove);
+  panel.append(more);
+  return { title, rank };
+ }
+ edit.setAttribute('aria-expanded','false');
  edit.addEventListener('click', () => {
+   if (panel.hidden && !editor) editor = buildEditor();
    panel.hidden = !panel.hidden;
    edit.setAttribute('aria-expanded', String(!panel.hidden));
    if (panel.hidden) return;
    if (compactAdmin.matches) {
-     title.focus({ preventScroll: true });
-     title.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-   } else rank.focus();
+     editor.title.focus({ preventScroll: true });
+     editor.title.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+   } else editor.rank.focus();
  });
- edit.setAttribute('aria-expanded','false');
- cancel.addEventListener('click',()=>{rank.value=shop.manualRank??'';code.value=shop.integrationCode||'';count.value=shop.favoriteCount??0;panel.hidden=true;edit.setAttribute('aria-expanded','false');edit.focus();});
- form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;save.textContent='保存中…';try{await api('/api/control/shop-details',{shopId:shop.id,integrationCode:code.value.trim(),favoriteCount:Number(count.value),manualRank:rank.value?Number(rank.value):null});message('店铺设置已保存');await loadShops();}catch(err){message(`保存未完成：${err.message}，请重试`,true);save.disabled=false;save.textContent='重试保存';}});
- const more=document.createElement('div');more.className='shop-manage-more';
- const copy=document.createElement('button');copy.type='button';copy.textContent='复制网址';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(shop.shopUrl);message('店铺网址已复制');}catch{message('复制失败，请手动复制网址',true);}});more.append(copy);
- if(browserSupported(shop.shopUrl)){const syncButton=document.createElement('button');syncButton.type='button';syncButton.textContent='同步此店';syncButton.addEventListener('click',async()=>{syncButton.disabled=true;syncButton.textContent='同步中…';try{const {syncShopFromBrowser}=await import('/browser-shop-preview.mjs');const result=await syncShopFromBrowser(shop.id,shop.shopUrl);message(`同步完成：${result.result.itemCount} 件商品`);await loadShops();}catch(err){message(`同步失败：${err.message}`,true);syncButton.disabled=false;syncButton.textContent='重试同步';}});more.append(syncButton);}
- const remove=document.createElement('button');remove.type='button';remove.className='danger-link';remove.textContent='删除店铺';remove.addEventListener('click',async()=>{if(!confirm(`确定删除“${shop.shopName}”？该操作会删除店铺、商品和历史记录。`))return;remove.disabled=true;try{await api('/api/control/delete-shop',{shopId:shop.id});message('店铺已删除');await loadShops();}catch(err){message(err.message,true);remove.disabled=false;}});more.append(remove);panel.append(more);
  main.append(identity,actions);row.append(main,panel);return row;
 }
-async function loadShops() {
- const ticket=++listRequest,list=$('#shopResults');list.setAttribute('aria-busy','true');list.style.opacity='.5';
+function loadShops({ fresh = false } = {}) {
+ const list = $('#shopResults');
  const filter=$('#rankFilter')?.value||'all',sync=$('#rankSyncFilter')?.value||'all',stock=$('#rankStockFilter')?.value||'all',system=$('#rankSystemFilter')?.value||'all';
  const filtered=Boolean(query||filter!=='all'||sync!=='all'||stock!=='all'||system!=='all');
  const filterCount=[filter,sync,stock,system].filter(value=>value!=='all').length;
  compactFilter.textContent=filterCount ? `筛选 ${filterCount}` : '筛选';
  if($('#rankResetFilters'))$('#rankResetFilters').hidden=!filtered;
- try{const data=await api(`/api/control/rank-shops?${new URLSearchParams({q:query,page:String(page),sort:$('#rankSort').value,filter,sync,stock,system})}`);if(ticket!==listRequest)return;const s=data.summary||{};shopResultCount.textContent=`匹配店铺 ${Number(s.total??data.total??0).toLocaleString()} 家`;renderMiniStats($('#rankSummaryStats'),[['匹配店铺',`${Number(s.total??data.total??0).toLocaleString()} 家`],['有货 / 空店',`${Number(s.inStockCount||0).toLocaleString()} / ${Number(s.emptyCount||0).toLocaleString()}`],['累计商品 / 销量',`${Number(s.totalProducts||0).toLocaleString()} 件 · ${Number(s.totalSales||0).toLocaleString()} 销`],['对接码 / 人工置顶',`${Number(s.withCodeCount||0).toLocaleString()} / ${Number(s.manualRankedCount||0).toLocaleString()}`],['同步异常 / 收藏',`${Number(s.errorCount||0).toLocaleString()} 异常 · ${Number(s.totalFavorites||0).toLocaleString()} 藏`]]);pages=data.totalPages||1;list.replaceChildren();for(const shop of data.shops)list.append(shopRow(shop));if(!data.shops.length)list.textContent='没有找到符合条件的店铺，试试调整筛选项或关键词';$('#pageInfo').textContent=`第 ${page} / ${pages} 页 · ${data.total} 家店铺`;$('#previousPage').disabled=page<=1;$('#nextPage').disabled=page>=pages;if(!filtered)$('#metricShops').textContent=data.total.toLocaleString();}
- finally{if(ticket===listRequest){list.removeAttribute('aria-busy');list.style.opacity='1';}}
+ const path = `/api/control/rank-shops?${new URLSearchParams({q:query,page:String(page),sort:$('#rankSort').value,filter,sync,stock,system})}`;
+ const ticket = ++listRequest;
+ list.setAttribute('aria-busy','true');list.style.opacity='.5';
+ return readShops(path, data => {
+   const s=data.summary||{};
+   shopResultCount.textContent=`匹配店铺 ${Number(s.total??data.total??0).toLocaleString()} 家`;
+   renderMiniStats($('#rankSummaryStats'),[['匹配店铺',`${Number(s.total??data.total??0).toLocaleString()} 家`],['有货 / 空店',`${Number(s.inStockCount||0).toLocaleString()} / ${Number(s.emptyCount||0).toLocaleString()} 家`],['累计商品 / 销量',`${Number(s.totalProducts||0).toLocaleString()} 件 · ${Number(s.totalSales||0).toLocaleString()} 销`],['对接码 / 人工置顶',`${Number(s.withCodeCount||0).toLocaleString()} / ${Number(s.manualRankedCount||0).toLocaleString()} 家`],['同步异常 / 收藏',`${Number(s.errorCount||0).toLocaleString()} / ${Number(s.totalFavorites||0).toLocaleString()} 星`]]);
+   pages=data.totalPages||1;
+   if (data.shops.length) {
+     const rows = document.createDocumentFragment();
+     for (const shop of data.shops) rows.append(shopRow(shop));
+     list.replaceChildren(rows);
+   } else list.textContent='没有找到符合条件的店铺，试试调整筛选项或关键词';
+   $('#pageInfo').textContent=`第 ${page} / ${pages} 页 · ${data.total} 家店铺`;
+   $('#previousPage').disabled=page<=1;$('#nextPage').disabled=page>=pages;
+   if(!filtered)$('#metricShops').textContent=data.total.toLocaleString();
+   panelLoaded.ranking = true;
+ }, { fresh }).finally(() => {
+   if(ticket===listRequest){list.removeAttribute('aria-busy');list.style.opacity='1';}
+ });
 }
-async function showDashboard() {$('#loginPanel').hidden=true;$('#dashboard').hidden=false;$('#logout').hidden=false;selectPanel(location.hash.slice(1));try{await Promise.all([loadSettings(),loadShops(),loadOverview()]);}catch(err){message(err.message,true);}}
+async function showDashboard() {$('#loginPanel').hidden=true;$('#dashboard').hidden=false;$('#logout').hidden=false;selectPanel(location.hash.slice(1));try{await Promise.all([loadSettings(),loadOverview()]);}catch(err){message(err.message,true);}}
 
 let sponsorPage = 1;
-let sponsorRequest = 0;
 const sponsorEndpoint = '/api/control/sponsors';
 const sponsorSwitches = [
   { id: 'sponsorEnabled', field: 'enabled', action: 'set-enabled', label: '赞助推广', value: false, saving: false },
@@ -1113,7 +1264,7 @@ sponsorEditForm.addEventListener('submit', async event => {
   }
   sponsorDialog.close();
   message('赞助内容已保存');
-  refreshSponsors();
+  refreshSponsors({ fresh: true });
 });
 
 function renderSponsorSwitch(setting) {
@@ -1124,11 +1275,12 @@ function renderSponsorSwitch(setting) {
   status.dataset.enabled = String(setting.value && !setting.saving);
   status.textContent = setting.saving ? '正在保存…' : setting.value ? '已开启' : '已关闭';
 }
-async function loadSponsors() {
-  const request = ++sponsorRequest;
+function loadSponsors(options) {
   const status = $('#sponsorStatusFilter').value;
-  const data = await api(sponsorEndpoint + '?' + new URLSearchParams({ status, page: String(sponsorPage) }));
-  if (request !== sponsorRequest) return;
+  const path = sponsorEndpoint + '?' + new URLSearchParams({ status, page: String(sponsorPage) });
+  return readSponsors(path, applySponsors, options);
+}
+function applySponsors(data) {
   for (const setting of sponsorSwitches) {
     if (setting.saving) continue;
     setting.value = data[setting.field] === true;
@@ -1138,6 +1290,7 @@ async function loadSponsors() {
     sponsorPage -= 1;
     return loadSponsors();
   }
+  panelLoaded.sponsors = true;
   const list = $('#sponsorAdminRows');
   list.replaceChildren();
   $('#sponsorAdminPage').textContent = `第 ${data.page} 页`;
@@ -1271,7 +1424,7 @@ async function loadSponsors() {
         buttons.forEach(entry => { entry.disabled = true; });
         try {
           await api(sponsorEndpoint, { action, id: code.id });
-          await loadSponsors();
+          await loadSponsors({ fresh: true });
           message(`已${label}`);
         } catch (error) { message(error.message, true); }
         finally { buttons.forEach(entry => { entry.disabled = false; }); }
@@ -1300,14 +1453,14 @@ if (sponsorForm) submitForm('#sponsorGenerateForm', async form => {
   sponsorPage = 1;
   $('#sponsorStatusFilter').value = 'all';
   message(`已生成 ${codes.length} 个授权码，请复制保存`);
-  await loadSponsors();
+  await loadSponsors({ fresh: true });
 });
 $('#sponsorCopyBtn')?.addEventListener('click', async () => {
   const output = $('#sponsorGenerated textarea');
   try { await navigator.clipboard.writeText(output.value); message('已复制全部授权码'); }
   catch { output.select(); message('请手动复制已选中的授权码', true); }
 });
-const refreshSponsors = () => loadSponsors().catch(err => message(err.message, true));
+const refreshSponsors = options => loadSponsors(options).catch(err => message(err.message, true));
 for (const setting of sponsorSwitches) {
   $('#' + setting.id).addEventListener('change', async event => {
     const checked = event.currentTarget.checked;
@@ -1322,21 +1475,21 @@ for (const setting of sponsorSwitches) {
     } finally {
       setting.saving = false;
       renderSponsorSwitch(setting);
-      refreshSponsors();
+      refreshSponsors({ fresh: true });
     }
   });
 }
 $('#sponsorStatusFilter')?.addEventListener('change', () => { sponsorPage = 1; refreshSponsors(); });
-$('#sponsorRefreshBtn')?.addEventListener('click', refreshSponsors);
+$('#sponsorRefreshBtn')?.addEventListener('click', () => refreshSponsors());
 $('#sponsorPreviousBtn')?.addEventListener('click', () => { if (sponsorPage > 1) sponsorPage -= 1; refreshSponsors(); });
 $('#sponsorNextBtn')?.addEventListener('click', () => { sponsorPage += 1; refreshSponsors(); });
 
 submitForm('#loginForm',async f=>{await api('/api/control/login',{password:f.elements.password.value});f.reset();notice.hidden=true;await showDashboard();});
-submitForm('#settingsForm',async f=>{const data={favoritesEnabled:f.elements.favoritesEnabled.checked,manualRankEnabled:f.elements.manualRankEnabled.checked,submissionsEnabled:f.elements.submissionsEnabled.checked,openStoreUrl:f.elements.openStoreUrl.value,openStoreUrls:Object.fromEntries(['catfk','16688','acg-faka','dujiaoka','other','unknown'].map(key=>[key,f.elements[`store_${key}`].value.trim()]))};await api('/api/control/settings',data);setDirty(false);updateMetrics(data);message('站点设置已保存');await Promise.all([loadShops(),loadOverview()]);});
+submitForm('#settingsForm',async f=>{const data={favoritesEnabled:f.elements.favoritesEnabled.checked,manualRankEnabled:f.elements.manualRankEnabled.checked,submissionsEnabled:f.elements.submissionsEnabled.checked,openStoreUrl:f.elements.openStoreUrl.value,openStoreUrls:Object.fromEntries(['catfk','16688','acg-faka','dujiaoka','other','unknown'].map(key=>[key,f.elements[`store_${key}`].value.trim()]))};await api('/api/control/settings',data);setDirty(false);updateMetrics(data);message('站点设置已保存');panelLoaded.ranking=false;readShops.cancel();await (activePanel==='ranking'?Promise.all([loadShops({ fresh: true }),loadOverview({ fresh: true })]):loadOverview({ fresh: true }));});
 submitForm('#aiSettingsForm',async f=>{const data={aiApiBase:f.elements.aiApiBase.value.trim(),aiModel:f.elements.aiModel.value.trim()};const key=f.elements.aiApiKey.value.trim();if(key)data.aiApiKey=key;if(f.elements.clearAiApiKey.checked)data.aiApiKey='';const saved=await api('/api/control/ai-settings',data);f.elements.aiApiKey.value='';f.elements.clearAiApiKey.checked=false;syncAiKeyHint(!!saved.aiApiKeyConfigured,!!saved.aiReady);$('#aiSettingsHint').textContent=saved.aiReady?'模型已启用':'模型未启用';message(saved.aiReady?'模型配置已保存并启用':'模型配置已保存，但接口地址、模型或 API Key 不完整，模型未启用',!saved.aiReady);});
-submitForm('#secretForm',async f=>{await api('/api/control/ingest-secret',{secret:f.elements.secret.value});f.reset();message('同步密钥已更新，请更新同步工具配置');await loadOverview();});
-submitForm('#passwordForm',async f=>{await api('/api/control/password',{oldPassword:f.elements.oldPassword.value,newPassword:f.elements.newPassword.value});f.reset();$('#dashboard').hidden=true;$('#loginPanel').hidden=false;$('#logout').hidden=true;message('密码已修改，请重新登录');});
-$('#logout').addEventListener('click',async()=>{try{await api('/api/control/logout',{});settingsDirty=false;Object.keys(panelLoaded).forEach(k=>panelLoaded[k]=false);location.reload();}catch(err){message(err.message,true);}});
+submitForm('#secretForm',async f=>{await api('/api/control/ingest-secret',{secret:f.elements.secret.value});f.reset();message('同步密钥已更新，请更新同步工具配置');await loadOverview({ fresh: true });});
+submitForm('#passwordForm',async f=>{await api('/api/control/password',{oldPassword:f.elements.oldPassword.value,newPassword:f.elements.newPassword.value});f.reset();resetDashboardReads();$('#dashboard').hidden=true;$('#loginPanel').hidden=false;$('#logout').hidden=true;message('密码已修改，请重新登录');});
+$('#logout').addEventListener('click',async()=>{try{await api('/api/control/logout',{});settingsDirty=false;resetDashboardReads();location.reload();}catch(err){message(err.message,true);}});
 submitForm('#searchForm',async()=>{query=$('#searchInput').value.trim();page=1;await loadShops();});
 for(const sel of ['#rankSort','#rankFilter','#rankSyncFilter','#rankStockFilter','#rankSystemFilter'])$(sel)?.addEventListener('change',()=>{page=1;loadShops().catch(err=>message(err.message,true));});
 $('#rankResetFilters')?.addEventListener('click',()=>{$('#searchInput').value='';query='';for(const sel of ['#rankFilter','#rankSyncFilter','#rankStockFilter','#rankSystemFilter'])if($(sel))$(sel).value='all';page=1;loadShops().catch(err=>message(err.message,true));});
@@ -1359,7 +1512,12 @@ function bindRefresh(selector, loader, idleLabel, successMessage) {
 }
 bindRefresh('#refreshOverview', loadOverview, '↻ 刷新概览', '工作台概览已刷新');
 $('#refreshVisits').addEventListener('click', () => {
-  loadVisits().then(() => message('当前范围访客数据已刷新')).catch(err => message(err.message, true));
+  const scope = dashboardScope;
+  loadVisits().then(applied => {
+    if (applied && scope === dashboardScope) message('当前范围访客数据已刷新');
+  }).catch(err => {
+    if (scope === dashboardScope) message(err.message, true);
+  });
 });
 $('#visitRange').addEventListener('change', ({ currentTarget }) => {
   const custom = currentTarget.value === 'custom';

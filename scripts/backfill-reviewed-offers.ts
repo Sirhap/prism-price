@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { buildProductSummaryJson, rebuildProductGroups, reviewedOfferSourceKey } from "../src/collector/etl/hashAndDiff";
+import { buildProductSummaryJson, prepareProductGroupWrites, reviewedOfferSourceKey } from "../src/collector/etl/hashAndDiff";
 import { PRODUCT_GROUPS } from "../src/types";
 import type { ProductGroup } from "../src/types";
 
@@ -95,7 +95,8 @@ try {
     const products = readShopProducts.all(shopId) as Parameters<typeof buildProductSummaryJson>[0];
     updateShop.run(buildProductSummaryJson(products), now, shopId);
   }
-  await rebuildProductGroups(db, [...groups], now);
+  // Rebuild from the updated offers inside the same SQLite transaction.
+  if (groups.size) await db.batch(prepareProductGroupWrites(db, groups, now));
 
   const invalidGroup = sqlite.prepare(`SELECT 1 FROM offers o LEFT JOIN product_groups g ON g.group_key = o.group_key
     WHERE o.group_key = ? AND (g.group_key IS NULL OR g.brand_group <> o.brand_group OR g.offer_count <> 1)`);

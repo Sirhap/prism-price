@@ -6,7 +6,8 @@ import {
   handleSitemapXml,
 } from "./routes/seoAssets";
 import { withPublicResponseCache, isDailyD1Limit, quotaUnavailable } from "./cache/publicResponseCache";
-import { observeD1 } from "./observability/d1Metrics";
+import { observeD1Invocation } from "./observability/d1Metrics";
+import { assistantStreamCompletion } from "./ai/assistantStream";
 import { runSyncBatch } from "./collector/scheduler";
 import { handleApiRequest, isSyncCatalogRead, rejectProductListRequest, verifyAdminSecret } from "./routes/api";
 import { handleAdminRoute } from "./routes/admin";
@@ -20,7 +21,7 @@ const HOME_ASSET_PRELOADS = [
   '</styles.css?v=frontload-1>; rel=preload; as=style',
   '</i18n.js?v=tools-workbench-1>; rel=preload; as=script',
   '</select-picker.js?v=20261119-dropdowns>; rel=preload; as=script',
-  '</app.js?v=frontload-1>; rel=preload; as=script',
+  '</app.js?v=nav-reuse-2>; rel=preload; as=script',
 ].join(", ");
 
 /** Only preload list requests that match the exact default URL built by app.js. */
@@ -36,13 +37,9 @@ function homePreloads(url: URL): string {
   return `${HOME_ASSET_PRELOADS}, <${data}>; rel=preload; as=fetch; crossorigin=anonymous`;
 }
 
-export default {
-  /**
-   * HTTP 请求入口：接管 /api/*、/catalog/*、动态 Sitemap 与 llms.txt，其余静态资源由 Workers Static Assets 分发
-   */
-  async fetch(request: Request, env: Env & ProductVerificationEnv, ctx: ExecutionContext): Promise<Response> {
-    const url = new URL(request.url);
-
+const router = {
+  /** Worker-handled routes only; other static assets are served by Cloudflare Static Assets. */
+  async fetch(request: Request, env: Env & ProductVerificationEnv, ctx: ExecutionContext, url: URL): Promise<Response> {
     try {
       const productListRejection = rejectProductListRequest(request, url);
       if (productListRejection) return productListRejection;
@@ -97,22 +94,11 @@ export default {
       }
       if (url.pathname.startsWith("/api/")) {
         return await withPublicResponseCache(request, async () => {
-          const observed = observeD1(env.DB);
-          const startedAt = Date.now();
-          let complete = false;
-          try {
-            const response = await handleApiRequest(request, { ...env, DB: observed.db });
-            complete = true;
-            const headers = new Headers(response.headers);
-            if (syncReadWithCredentials) headers.set("Cache-Control", "private, no-store");
-            headers.set("X-D1-Rows-Read", String(observed.cost.rowsRead));
-            headers.set("X-D1-Queries", String(observed.cost.queries));
-            return new Response(response.body, { status: response.status, headers });
-          } finally {
-            console.log(JSON.stringify({ event: "d1_request_cost", path: url.pathname,
-              complete, queries: observed.cost.queries, rowsRead: observed.cost.rowsRead, rowsWritten: observed.cost.rowsWritten,
-              durationMs: Date.now() - startedAt }));
-          }
+          const response = await handleApiRequest(request, env);
+          if (!syncReadWithCredentials) return response;
+          const headers = new Headers(response.headers);
+          headers.set("Cache-Control", "private, no-store");
+          return new Response(response.body, { status: response.status, headers });
         });
       }
       const assetResponse = await env.ASSETS.fetch(request);
@@ -136,6 +122,23 @@ export default {
       return Response.json({ error: message }, { status: 500 });
     }
   },
+};
+
+export default {
+  async fetch(request: Request, env: Env & ProductVerificationEnv, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    const observed = observeD1Invocation(env.DB, ctx, { kind: "http", path: url.pathname });
+    const response = await router.fetch(request, { ...env, DB: observed.db }, observed.ctx, url);
+    observed.finish(response.status, response.headers.get("X-Prism-Cache"), assistantStreamCompletion(response));
+    if (!url.pathname.startsWith("/api/") && !response.headers.has("X-D1-Queries")) return response;
+    // Browser diagnostics are a response-time snapshot. Background tasks and SSE are counted in logs.
+    const headers = new Headers(response.headers);
+    const partial = observed.cost.failedCalls > 0 || observed.cost.unmetered > 0;
+    headers.set("X-D1-Rows-Read", partial ? "unknown" : String(observed.cost.rowsRead));
+    headers.set("X-D1-Queries", partial ? "unknown" : String(observed.cost.queries));
+    headers.set("X-D1-Accounting-Scope", "before-response");
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  },
 
   /**
    * 自动采集默认关闭，仅在维护人员显式启用后执行定时任务。
@@ -152,6 +155,8 @@ export default {
         scheduledTime: new Date(controller.scheduledTime).toISOString(),
       }),
     );
-    ctx.waitUntil(runSyncBatch(env, "cron"));
+    const observed = observeD1Invocation(env.DB, ctx, { kind: "scheduled" });
+    observed.ctx.waitUntil(runSyncBatch({ ...env, DB: observed.db }, "cron"));
+    observed.finish();
   },
 } satisfies ExportedHandler<Env>;

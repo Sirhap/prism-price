@@ -94,9 +94,13 @@ it("catalog emits live phases and final verified items only, preserving the nons
     } }] });
   });
   const raw = await (await ask("低价的gpt plus 成品号")).text();
-  expect(raw).not.toContain("0.01");
-  expect(events(raw).map(event => event.event)).toEqual(["phase", "phase", "phase", "done"]);
-  expect(events(raw).at(-1)).toMatchObject({
+  expect(raw).not.toContain("禁止提前显示的错误报价 0.01");
+  const frames = events(raw);
+  expect(frames.map(event => event.event)).toEqual(["phase", "phase", "phase", "done"]);
+  const done = frames.at(-1);
+  // Numeric substrings in an ISO timestamp are not prices.
+  expect(done?.data.message).not.toContain("0.01");
+  expect(done).toMatchObject({
     data: { items: [{ minPrice: 9, periodEvidence: "月卡" }], catalogReview: { status: "reviewed", matched: 1 } },
   });
   expect(fetch).toHaveBeenCalledTimes(1);

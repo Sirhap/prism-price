@@ -9,29 +9,30 @@ export function offerLastSyncedAt(observedAt: unknown, fullSyncAt: unknown): str
 
 interface OfferObservation {
   lastSyncedAt: string | null;
+  shopProductCount: number;
   stockWarningDay?: string;
 }
 
 /** Read observations from the offer rows so previously built previews use the current warning threshold. */
-export async function readOfferObservations(db: D1Database, ids: string[]): Promise<Map<string, OfferObservation>> {
+export async function readOfferObservations(db: D1Database, ids: string[], knownShopSyncTimes?: boolean): Promise<Map<string, OfferObservation>> {
   if (!ids.length) return new Map();
   const capabilities = await db.prepare(`SELECT
-    EXISTS(SELECT 1 FROM pragma_table_info('shops') WHERE name = 'last_full_sync_at') AS sync_times,
+    ${knownShopSyncTimes === undefined ? "EXISTS(SELECT 1 FROM pragma_table_info('shops') WHERE name = 'last_full_sync_at')" : Number(knownShopSyncTimes)} AS sync_times,
     EXISTS(SELECT 1 FROM pragma_table_info('offers') WHERE name = 'stock_zero_days') AS stock_days`)
     .first<{ sync_times: number; stock_days: number }>();
-  if (!capabilities?.sync_times && !capabilities?.stock_days) return new Map();
 
-  const timestamps = capabilities.sync_times ? ", o.last_observed_at, s.last_full_sync_at" : "";
-  const stockDays = capabilities.stock_days ? ", o.stock_zero_day, o.stock_zero_days" : "";
-  const shopsJoin = capabilities.sync_times ? "JOIN shops s ON s.id = o.shop_id" : "";
+  const timestamps = capabilities?.sync_times ? ", o.last_observed_at, s.last_full_sync_at" : "";
+  const stockDays = capabilities?.stock_days ? ", o.stock_zero_day, o.stock_zero_days" : "";
+  const shopsJoin = "JOIN shops s ON s.id = o.shop_id";
   const { results } = await db.prepare(
-    `SELECT o.id${timestamps}${stockDays} FROM offers o ${shopsJoin}
+    `SELECT o.id, s.product_count AS shop_product_count${timestamps}${stockDays} FROM offers o ${shopsJoin}
      WHERE o.id IN (SELECT value FROM json_each(?))`,
   ).bind(JSON.stringify([...new Set(ids)])).all<{
-    id: string; last_observed_at?: string | null; last_full_sync_at?: string | null;
+    id: string; shop_product_count: number; last_observed_at?: string | null; last_full_sync_at?: string | null;
     stock_zero_day?: string | null; stock_zero_days?: number;
   }>();
   return new Map(results.map(row => [row.id, {
+    shopProductCount: row.shop_product_count,
     lastSyncedAt: offerLastSyncedAt(row.last_observed_at, row.last_full_sync_at),
     stockWarningDay: stockWarningDay(row),
   }]));

@@ -406,6 +406,54 @@ it("宽关键词和少量缺货一起查询时保持扫描预算", async () => {
   }
 });
 
+it("库存推荐窗口与完整排序一致（含影响组和排名店铺之外的分页）", async () => {
+  const time = Date.parse("2026-12-16T08:00:05Z");
+  // A few ranked shops overlap newly hidden offers, and some quotes were observed before the 24h boundary.
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO shop_rank_settings(shop_id, favorite_count)
+      SELECT id, 50 FROM shops ORDER BY id LIMIT 15`),
+    env.DB.prepare(`UPDATE product_groups SET offers_preview_json = (
+      SELECT json_group_array(json_object('id', o.id, 'shopId', o.shop_id, 'price', o.price,
+          'shopProductCount', s.product_count) ORDER BY o.price, o.id)
+      FROM offers o JOIN shops s ON s.id=o.shop_id WHERE o.group_key=product_groups.group_key
+    )`),
+    env.DB.prepare(`UPDATE offers SET stock_count=0, last_observed_at=CASE
+      WHEN CAST(SUBSTR(id,3) AS INTEGER) % 2=0 THEN ? ELSE ? END
+      WHERE CAST(SUBSTR(id,3) AS INTEGER) BETWEEN 1 AND 250`)
+      .bind(new Date(time - 10000).toISOString(), new Date(time - 86435000).toISOString()),
+    env.DB.prepare("UPDATE shops SET last_closed_at=? WHERE id='s-10'")
+      .bind(new Date(time - 20000).toISOString()),
+  ]);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(time);
+  try {
+    const cases = [
+      ["hideRecentOutOfStock", "1", ""],
+      ["hideLastSyncOutOfStock", "49", ""],
+      ["hideRecentOutOfStock", "2", "&group=Codex&minPrice=5&maxPrice=50"],
+    ];
+    for (const [mode, page, filter] of cases) {
+      const path = `/api/products?${mode}=1&sort=relevance&pageSize=6&page=${page}${filter}`;
+      const actual = await handleGetProducts(new URL("https://budget-stock-rec.example" + path), env);
+      const expected = await handleGetProducts(new URL("https://budget-stock-rec-baseline.example" + path), env, { fullCatalog: true });
+      expect(actual.status).toBe(200);
+      expect(expected.status).toBe(200);
+      const actualBody = await actual.json<{ items: Array<{ id: string }>; total: number }>();
+      const all = await expected.json<{ items: Array<{ id: string }>; total: number }>();
+      const visibleTotal = Math.min(all.total, PUBLIC_PRODUCT_RESULT_LIMIT);
+      expect(actualBody.items).toHaveLength(6);
+      expect(actualBody).toEqual({ ...all, visibleTotal, totalPages: Math.ceil(visibleTotal / 6) });
+    }
+  } finally {
+    clock.mockRestore();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM shop_rank_settings WHERE favorite_count = 50"),
+      env.DB.prepare("UPDATE product_groups SET offers_preview_json='[]'"),
+      env.DB.prepare("UPDATE shops SET last_closed_at=NULL WHERE id='s-10'"),
+      env.DB.prepare("UPDATE offers SET stock_count=NULL, last_observed_at=NULL WHERE CAST(SUBSTR(id,3) AS INTEGER) BETWEEN 1 AND 250"),
+    ]);
+  }
+});
+
 it("缺少排序及时间索引的服务器快照仍能低读取翻页", async () => {
   for (const name of ["idx_pg_updated","idx_pg_shop_count","idx_pg_price","idx_pg_brand_price","idx_shops_updated","idx_shops_next_sync"]) {
     await env.DB.prepare(`DROP INDEX IF EXISTS ${name}`).run();

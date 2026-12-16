@@ -1,6 +1,7 @@
 import worker from "../../src/index";
 import { configureLocalResponseStore } from "../../src/cache/responseStore";
 import { runSyncBatch } from "../../src/collector/scheduler";
+import { observeD1Invocation } from "../../src/observability/d1Metrics";
 import { createMemoryCache } from "./memory-cache";
 import { createProductStatsMemo } from "./product-stats-memo";
 import { configureLocalProductStatsMemo } from "../../src/routes/productStats";
@@ -23,9 +24,13 @@ export default {
       if (String(env.AUTO_SYNC_ENABLED).toLowerCase() !== "true") {
         return Response.json({ status: "disabled", processedCount: 0 }, { headers: { "Cache-Control": "no-store" } });
       }
+      const observed = observeD1Invocation(env.DB, ctx, { kind: "self-hosted-scheduled" });
       try {
-        return Response.json(await runSyncBatch(env, "cron"));
+        const result = await runSyncBatch({ ...env, DB: observed.db }, "cron");
+        observed.finish(200);
+        return Response.json(result);
       } catch (error) {
+        observed.finish(500);
         console.error("server_cron_failed", error);
         return Response.json({ error: "Scheduled sync failed" }, { status: 500 });
       }

@@ -11,7 +11,7 @@ beforeAll(async () => {
 
 /** 代理真实 D1，只计数实际调用；batch 中所有语句仍交给真实数据库执行。 */
 function countedDatabase(database: D1Database) {
-  const stats = { calls: 0, readBatchSizes: [] as number[], maxReadBindings: 0 };
+  const stats = { calls: 0, batches: 0, readBatchSizes: [] as number[], maxBindings: 0 };
   const rawStatements = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
   const statementSql = new WeakMap<D1PreparedStatement, string>();
   const wrapStatement = (statement: D1PreparedStatement, sql: string): D1PreparedStatement => {
@@ -37,12 +37,11 @@ function countedDatabase(database: D1Database) {
       if (key === "prepare") return (sql: string) => wrapStatement(target.prepare(sql), sql);
       if (key === "batch") return (statements: D1PreparedStatement[]) => {
         stats.calls += 1;
+        stats.batches += 1;
         const readStatements = statements.filter((statement) => statementSql.get(statement)?.trimStart().startsWith("SELECT"));
-        if (readStatements.length) {
-          stats.readBatchSizes.push(readStatements.length);
-          for (const statement of readStatements) {
-            stats.maxReadBindings = Math.max(stats.maxReadBindings, (statementSql.get(statement)?.match(/\?/g) || []).length);
-          }
+        if (readStatements.length) stats.readBatchSizes.push(readStatements.length);
+        for (const statement of statements) {
+          stats.maxBindings = Math.max(stats.maxBindings, (statementSql.get(statement)?.match(/\?/g) || []).length);
         }
         return target.batch(statements.map((statement) => rawStatements.get(statement) || statement));
       };
@@ -54,7 +53,8 @@ function countedDatabase(database: D1Database) {
 }
 
 describe("超大店铺重新归类的 D1 调用预算", () => {
-  it("2000 个旧组全部换键时合并 50 条分片读取，并清理旧组", async () => {
+  // 两轮 2,000 件的真实 D1 事务在本地测试并发时可超过 5 秒；生产预算仍按调用数和绑定数断言。
+  it("2000 个旧组全部换键时在单个事务内重建组与删除空组", async () => {
     const shopId = "reclassify-2000";
     const shopUrl = "https://reclassify-2000.example/";
     await upsertAdminShops(env.DB, [{ id: shopId, shopName: "重分类大店", shopUrl }]);
@@ -72,16 +72,18 @@ describe("超大店铺重新归类的 D1 调用预算", () => {
     const initial = await persistShopSnapshot(first.db, initialShop!, makeSnapshot("旧版"), "2026-11-11T00:00:00.000Z");
     expect(initial.itemCount).toBe(2000);
     expect(first.stats.calls).toBeLessThan(50);
-    expect(first.stats.readBatchSizes).toEqual([25]);
+    expect(first.stats.readBatchSizes).toEqual([1]);
+    expect(first.stats.batches).toBe(1);
 
     const currentShop = await env.DB.prepare("SELECT * FROM shops WHERE id=?").bind(shopId).first<ShopRecord>();
     const second = countedDatabase(env.DB);
     const updated = await persistShopSnapshot(second.db, currentShop!, makeSnapshot("新版"), "2026-11-11T00:01:00.000Z");
     expect(updated.itemCount).toBe(2000);
     expect(updated.status).toBe("updated");
-    // 4000 个受影响 key -> 50 条 SELECT，但只有一次读取 batch。
-    expect(second.stats.readBatchSizes).toEqual([50]);
-    expect(second.stats.maxReadBindings).toBe(80);
+    // 4000 个受影响 key 的聚合与报价、店铺版本在同一事务里；唯一预读是版本保护。
+    expect(second.stats.readBatchSizes).toEqual([1]);
+    expect(second.stats.batches).toBe(1);
+    expect(second.stats.maxBindings).toBeLessThanOrEqual(100);
     // 预留入口查店、初始化检查、系统/适配器更新及同步日志的 6 次开销。
     expect(second.stats.calls + 6).toBeLessThanOrEqual(50);
     expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM offers WHERE shop_id=?").bind(shopId).first("count")).toBe(2000);
@@ -90,7 +92,7 @@ describe("超大店铺重新归类的 D1 调用预算", () => {
     const sample = await env.DB.prepare("SELECT min_price, median_price, max_price, shop_count, offer_count FROM product_groups WHERE display_name=?")
       .bind("Codex Plus 新版 规格 1999 成品号 月卡").first();
     expect(sample).toMatchObject({ min_price: 2009, median_price: 2009, max_price: 2009, shop_count: 1, offer_count: 1 });
-  });
+  }, 15_000);
 });
 
 it("真实推送入口接受单店 5000 件，超过上限只更新前 5000 件且保留旧报价", async () => {

@@ -15,10 +15,19 @@ export function wantsAssistantStream(request: Request): boolean {
 
 export class AssistantStreamError extends Error {}
 
+const producerCompletions = new WeakMap<ReadableStream, Promise<void>>();
+
+/** Allows request accounting to await the producer without reading or buffering the SSE body. */
+export function assistantStreamCompletion(response: Response): Promise<void> | undefined {
+  return response.body ? producerCompletions.get(response.body) : undefined;
+}
+
 export function assistantEventResponse<T>(signal: AbortSignal,
                                           produce: (progress: AssistantProgress) => Promise<T>): Response {
   const encoder = new TextEncoder();
   const execution = new AbortController();
+  let finishProducer!: () => void;
+  const completion = new Promise<void>(resolve => { finishProducer = resolve; });
   let open = true;
   let finish: () => void;
   const cancelFromRequest = () => {
@@ -51,7 +60,7 @@ export function assistantEventResponse<T>(signal: AbortSignal,
         } catch (error) {
           emit("error", { error: error instanceof AssistantStreamError ? error.message : "回答中断，请稍后手动重试。" });
         } finally {
-          finish();
+          try { finish(); } finally { finishProducer(); }
         }
       })();
     },
@@ -61,6 +70,7 @@ export function assistantEventResponse<T>(signal: AbortSignal,
       execution.abort();
     },
   });
+  producerCompletions.set(stream, completion);
   return new Response(stream, { headers: {
     "Content-Type": "text/event-stream; charset=utf-8",
     "Cache-Control": "no-store, no-transform",

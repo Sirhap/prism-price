@@ -6,6 +6,8 @@ import { isSponsorPreview } from '../src/routes/sponsorImagePreview';
 
 const origin = 'http://localhost';
 const admin = '/api/control/sponsors';
+// 这两个生命周期场景串行执行数十次真实 Worker + D1 请求，不用体感运行时间代替业务断言。
+const sponsorLifecycleTimeout = 15_000;
 const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHkcAAAAASUVORK5CYII=';
 let cookie: string;
 
@@ -201,7 +203,7 @@ it('授权码仅可投稿一次，审批前不公开，审批通过后才开始�
   expect((await post(admin, { action: 'approve', id: rejected.id }, cookie)).status).toBe(409);
   expect((await getImage(rejected.id)).status).toBe(404);
   expect(await publicList()).toEqual({ enabled: true, ads: [] });
-});
+}, sponsorLifecycleTimeout);
 
 it('自然月按北京时间月末截断，天数按完整 24 小时计', () => {
   const start = Date.parse('2027-01-31T01:25:00+08:00');
@@ -257,7 +259,7 @@ it('轮播满位时可投稿，审批最多通过四张，固定位可同时接�
     { placement: 'fixed-2', occupied: 1, capacity: null }, { placement: 'fixed-3', occupied: 1, capacity: null },
     { placement: 'fixed-4', occupied: 1, capacity: null },
   ] });
-});
+}, sponsorLifecycleTimeout);
 
 it('可原样上传及读取 5 MB 图片，超限不消耗授权码，删除会级联移除分片', async () => {
   for (const entry of (await list('active')).filter(record => record.placement === 'fixed-4')) {

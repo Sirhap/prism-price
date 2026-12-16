@@ -1352,9 +1352,6 @@ function readStateFromUrl() {
           `Ignored/cleared invalid or conflicting filters: ${allCleared.join(", ")}`,
         )
       : "";
-
-  state.page = 1;
-  state.shopPage = 1;
 }
 
 function getDefaultDocumentTitle() {
@@ -1443,10 +1440,15 @@ function syncSearchInputHelpers() {
   renderHotQueries();
 }
 
+let hotQueryMarkupKey;
 function renderHotQueries() {
   if (!els.hotQueries) return;
   const list = state.mode === "shop" ? HOT_SHOP_QUERIES : HOT_PRODUCT_QUERIES;
-  const activeQuery = state.searchDraft.trim().toLowerCase();
+  const query = state.searchDraft.trim().toLowerCase();
+  const activeQuery = list.some(word => word.toLowerCase() === query) ? query : "";
+  const key = JSON.stringify([state.mode, isEn(), activeQuery]);
+  if (key === hotQueryMarkupKey) return;
+  hotQueryMarkupKey = key;
   els.hotQueries.innerHTML =
     `<span class="hot-queries-label">${escapeHtml(L("热门搜：", "Trending: "))}</span>` +
     list
@@ -1501,7 +1503,90 @@ function syncControlsFromState() {
   window.prismSelectPicker?.sync();
 }
 
+// Only the live DOM snapshots are reused on tab navigation; searches never
+// use a new client-side response cache.
+const TAB_REUSE_MS = 15_000;
+const renderedResults = { product: null, shop: null };
+// Last successful contents stay on screen after a failed search. Keep their
+// query identity even when they are no longer eligible for navigation reuse.
+const displayedListQueries = { product: null, shop: null };
+const listPresentation = { product: null, shop: null };
+const listFlights = { product: null, shop: null };
+
+function listQuery(mode) {
+  const params = mode === "shop" ? buildShopApiParams(1) : buildProductApiParams(false, 1);
+  return params.toString();
+}
+
+function finishList(mode,
+                    append,
+                    data) {
+  if (!append) displayedListQueries[mode] = listQuery(mode);
+  if (data._stale) renderedResults[mode] = null;
+  else if (!append) renderedResults[mode] = { query: displayedListQueries[mode], at: Date.now() };
+}
+
+function listHasMore(mode) {
+  if (displayedListQueries[mode] !== listQuery(mode)) return false;
+  if (mode === "shop") {
+    return state.shopPage < state.shopTotalPages && state.shopsData.length > 0 && state.shopsData.length < state.shopTotal;
+  }
+  const total = Number(state.productsData?.visibleTotal ?? state.productsData?.total ?? 0);
+  const totalPages = Number(state.productsData?.totalPages ?? 1);
+  return state.page < totalPages && state.allItems.length > 0 && state.allItems.length < total;
+}
+
+function syncListPagination(mode) {
+  const shop = mode === "shop";
+  const wrap = shop ? els.shopLoadMoreWrap : els.loadMoreWrap;
+  const button = shop ? els.shopLoadMoreBtn : els.loadMoreBtn;
+  const loading = shop ? state.shopLoading : state.productLoading;
+  wrap.hidden = !listHasMore(mode);
+  button.disabled = loading || wrap.hidden;
+  if (wrap.hidden) return;
+  let label;
+  if (loading) {
+    label = L("加载中...", "Loading...");
+  } else if (shop) {
+    const count = state.shopsData.length;
+    label = L(`显示更多店铺（已展示 ${count} / ${state.shopTotal} 家）`, `Show more stores (${count} / ${state.shopTotal})`);
+  } else {
+    const count = state.allItems.length;
+    const total = Number(state.productsData?.visibleTotal ?? state.productsData?.total ?? 0);
+    label = L(`显示更多商品（已展示 ${count} / ${total} 组）`, `Show more (${count} / ${total} items)`);
+  }
+  if (button.textContent !== label) button.textContent = label;
+}
+
+function currentListPresentation() {
+  return (window.prismPhone ? "phone:" : "desktop:") + document.documentElement.lang;
+}
+
+function ensureVisibleListPresentation() {
+  if (!els.toolsView.hidden || !listPresentation[state.mode] ||
+      listPresentation[state.mode] === currentListPresentation()) return;
+  if (state.mode === "shop") renderShops();
+  else renderProducts();
+}
+
+function canReuseList(mode) {
+  const result = renderedResults[mode];
+  const age = result ? Date.now() - result.at : Infinity;
+  return age >= 0 && age < TAB_REUSE_MS && result.query === listQuery(mode) &&
+    (mode !== "product" || !state.catalogBaselineDirty);
+}
+
+function runList(mode, key, run) {
+  const active = listFlights[mode];
+  if (active?.key === key) return active.promise;
+  const flight = { key, promise: null };
+  listFlights[mode] = flight;
+  flight.promise = run().finally(() => { if (listFlights[mode] === flight) listFlights[mode] = null; });
+  return flight.promise;
+}
+
 function cancelPendingLists() {
+  listFlights.product = listFlights.shop = null;
   ++state.requestSeq;
   ++state.shopRequestSeq;
   state.productController?.abort();
@@ -1510,8 +1595,6 @@ function cancelPendingLists() {
   state.shopLoading = false;
   els.productView.setAttribute("aria-busy", "false");
   els.shopView.setAttribute("aria-busy", "false");
-  els.loadMoreBtn.disabled = false;
-  els.shopLoadMoreBtn.disabled = false;
 }
 
 // 工具不是一种查询，保留上次的检索模式、筛选条件和已加载的列表。
@@ -1563,6 +1646,7 @@ function switchMode(mode, showTools = false) {
     syncControlsFromState();
   } else {
     renderFilterControls();
+    renderOfficialPriceAnchor();
   }
   renderHotQueries();
   syncStateToUrl();
@@ -1616,7 +1700,7 @@ function appendProductStockFilters(params) {
   if (state.hideLastSyncOutOfStock) params.set("hideLastSyncOutOfStock", "1");
 }
 
-function buildProductApiParams(reuseFacets = false) {
+function buildProductApiParams(reuseFacets = false, page = state.page) {
   const params = new URLSearchParams();
   if (state.q.trim()) params.set("q", state.q.trim());
   if (state.group !== "all") params.set("group", state.group);
@@ -1631,7 +1715,7 @@ function buildProductApiParams(reuseFacets = false) {
   }
   appendProductStockFilters(params);
   params.set("sort", state.sort);
-  params.set("page", String(state.page));
+  params.set("page", String(page));
   params.set("pageSize", String(LIST_PAGE_SIZE));
   if (reuseFacets) params.set("facets", "0");
   return params;
@@ -1683,8 +1767,8 @@ async function readPublicJson(response) {
   return data;
 }
 
-async function fetchProductSnapshot(signal, reuseFacets = false) {
-  const params = buildProductApiParams(reuseFacets);
+async function fetchProductSnapshot(signal, reuseFacets = false, page = 1) {
+  const params = buildProductApiParams(reuseFacets, page);
   const res = await fetchPublicProducts(`/api/products?${params.toString()}`, {
     signal,
     cache: "default",
@@ -1848,7 +1932,16 @@ function renderSkeletonList(target, isGrid = false, count = 5) {
   }
 }
 
-async function fetchProducts(append = false, reuseStats = false, options = {}) {
+function fetchProducts(append = false, reuseStats = false, options = {}) {
+  if (append && (state.productLoading || !listHasMore("product"))) return;
+  const page = append ? state.page + 1 : 1;
+  const key = JSON.stringify([listQuery("product"), page, append, reuseStats, options.cleanScope || "none",
+    Boolean(options.preserveNotice), options.carriedClearedLabels || []]);
+  return runList("product", key, () => loadProducts(page, append, reuseStats, options));
+}
+
+async function loadProducts(page, append, reuseStats, options) {
+  if (!append) renderedResults.product = null;
   const cleanScope = options.cleanScope || "none";
   const allowAutoClean = !append && !reuseStats && cleanScope !== "none";
   const carriedClearedLabels = Array.isArray(options.carriedClearedLabels)
@@ -1863,31 +1956,30 @@ async function fetchProducts(append = false, reuseStats = false, options = {}) {
   els.productView.setAttribute("aria-busy", "true");
   els.requestMessage.hidden = true;
   updateResultStatus();
-  if (!append) {
-    state.page = 1;
-    if (state.allItems.length === 0) {
-      els.productEmpty.hidden = true;
-      renderSkeletonList(els.productList, false, 5);
-    }
+  if (!append && state.allItems.length === 0) {
+    listPresentation.product = null;
+    els.productEmpty.hidden = true;
+    renderSkeletonList(els.productList, false, 5);
   }
 
   const initialFacetScope = currentFacetScopeKey();
   const cachedFacets = state.facetCache.get(initialFacetScope);
   const reuseFacets = (append || reuseStats) && cachedFacets && Date.now() - cachedFacets.at < 30_000;
 
-  if (append) {
-    els.loadMoreBtn.disabled = true;
-    els.loadMoreBtn.textContent = L("加载中...", "Loading...");
-  }
-
   try {
-    let data = await fetchProductSnapshot(signal, reuseFacets);
+    let data = await fetchProductSnapshot(signal, reuseFacets, page);
     if (seq !== state.requestSeq) return;
 
     if (reuseFacets) {
       data.facets = cachedFacets.value;
     }
     applyAppliedFilters(data);
+    // A server-normalized filter change also needs a first page of its own.
+    if (append && displayedListQueries.product !== listQuery("product")) {
+      syncControlsFromState();
+      syncStateToUrl();
+      return fetchProducts(false, false, options);
+    }
 
     let reconciledCleared = [];
     if (!data._stale && allowAutoClean && Number(data.total || 0) === 0 && data.facets) {
@@ -1944,7 +2036,7 @@ async function fetchProducts(append = false, reuseStats = false, options = {}) {
     }
 
     state.productsData = data;
-    state.page = data.page;
+    state.page = data.page || page;
     if (!append) {
       state.fullOffersCache.clear();
       state.expandedGroupKeys.clear();
@@ -1968,6 +2060,7 @@ async function fetchProducts(append = false, reuseStats = false, options = {}) {
     renderBrandChips();
     renderOfficialPriceAnchor();
     renderProducts(append);
+    finishList("product", append, data);
     if (data._stale) {
       showRequestError(
         L("当前展示缓存信息，请到店铺核实价格和库存。", "Showing cached data. Verify live price & stock at the store."),
@@ -1977,8 +2070,8 @@ async function fetchProducts(append = false, reuseStats = false, options = {}) {
     }
   } catch (err) {
     if (err.name === "AbortError" || seq !== state.requestSeq) return;
-    if (append) state.page = Math.max(1, state.page - 1);
-    else if (state.allItems.length === 0) els.productList.innerHTML = "";
+    renderedResults.product = null;
+    if (!append && state.allItems.length === 0) els.productList.innerHTML = "";
     showRequestError(
       err.code === "D1_DAILY_LIMIT"
         ? L(
@@ -1996,33 +2089,14 @@ async function fetchProducts(append = false, reuseStats = false, options = {}) {
     if (seq === state.requestSeq) {
       state.productLoading = false;
       els.productView.setAttribute("aria-busy", "false");
-      els.loadMoreBtn.disabled = false;
-      els.loadMoreBtn.textContent = L("显示更多商品", "Show more items");
       updateResultStatus();
     }
   }
 }
 
-async function fetchShops(append = false, options = {}) {
-  const autoClean = !append && Boolean(options.allowAutoClean);
-  const seq = ++state.shopRequestSeq;
-  state.shopController?.abort();
-  state.shopController = new AbortController();
-  state.shopLoading = true;
-  els.shopView.setAttribute("aria-busy", "true");
-  els.requestMessage.hidden = true;
-  updateResultStatus();
-  if (!append) {
-    state.shopPage = 1;
-    if (state.shopsData.length === 0) {
-      els.shopEmpty.hidden = true;
-      renderSkeletonList(els.shopList, true, 6);
-    }
-  }
-
-  const requestedSystemType = state.shopSystemType;
+function buildShopApiParams(page = state.shopPage) {
   const params = new URLSearchParams();
-  params.set("page", String(state.shopPage));
+  params.set("page", String(page));
   params.set("pageSize", String(LIST_PAGE_SIZE));
   if (state.shopSystemType !== "all") params.set("systemType", state.shopSystemType);
   if (state.shopSort !== "default") params.set("sort", state.shopSort);
@@ -2032,14 +2106,36 @@ async function fetchShops(append = false, options = {}) {
   if (state.q.trim()) {
     params.set("q", state.q.trim());
   }
+  return params;
+}
 
-  if (append) {
-    els.shopLoadMoreBtn.disabled = true;
-    els.shopLoadMoreBtn.textContent = L("加载中...", "Loading...");
+function fetchShops(append = false, options = {}) {
+  if (append && (state.shopLoading || !listHasMore("shop"))) return;
+  const page = append ? state.shopPage + 1 : 1;
+  const params = buildShopApiParams(page).toString();
+  const key = JSON.stringify([params, append, Boolean(options.allowAutoClean), Boolean(options.preserveNotice)]);
+  return runList("shop", key, () => loadShops(params, page, append, options));
+}
+
+async function loadShops(params, page, append, options) {
+  if (!append) renderedResults.shop = null;
+  const autoClean = !append && Boolean(options.allowAutoClean);
+  const seq = ++state.shopRequestSeq;
+  state.shopController?.abort();
+  state.shopController = new AbortController();
+  state.shopLoading = true;
+  els.shopView.setAttribute("aria-busy", "true");
+  els.requestMessage.hidden = true;
+  updateResultStatus();
+  if (!append && state.shopsData.length === 0) {
+    listPresentation.shop = null;
+    els.shopEmpty.hidden = true;
+    renderSkeletonList(els.shopList, true, 6);
   }
+  const requestedSystemType = state.shopSystemType;
 
   try {
-    const res = await fetch(`/api/shops?${params.toString()}`, {
+    const res = await fetch(`/api/shops?${params}`, {
       signal: state.shopController.signal,
       cache: "default",
     });
@@ -2088,7 +2184,10 @@ async function fetchShops(append = false, options = {}) {
     renderShopBrandOptions();
     syncControlsFromState();
     syncStateToUrl();
-    state.shopPage = data.page || 1;
+    if (append && displayedListQueries.shop !== listQuery("shop")) {
+      return fetchShops(false, options);
+    }
+    state.shopPage = data.page || page;
     const incoming = data.shops || [];
     if (append) {
       const existing = new Set(state.shopsData.map((s) => s.id));
@@ -2108,6 +2207,7 @@ async function fetchShops(append = false, options = {}) {
     els.shopCount.textContent = String(state.shopTotalAll);
     els.tabShopCount.textContent = String(state.shopTotalAll);
     renderShops(append);
+    finishList("shop", append, data);
     if (data._stale) {
       showRequestError(
         L("当前展示缓存信息，请到店铺核实价格和库存。", "Showing cached data. Verify live price & stock at the store."),
@@ -2117,8 +2217,8 @@ async function fetchShops(append = false, options = {}) {
     }
   } catch (err) {
     if (err.name === "AbortError" || seq !== state.shopRequestSeq) return;
-    if (append) state.shopPage = Math.max(1, state.shopPage - 1);
-    else if (state.shopsData.length === 0) els.shopList.innerHTML = "";
+    renderedResults.shop = null;
+    if (!append && state.shopsData.length === 0) els.shopList.innerHTML = "";
     showRequestError(
       err.code === "D1_DAILY_LIMIT"
         ? L(
@@ -2136,8 +2236,6 @@ async function fetchShops(append = false, options = {}) {
     if (seq === state.shopRequestSeq) {
       state.shopLoading = false;
       els.shopView.setAttribute("aria-busy", "false");
-      els.shopLoadMoreBtn.disabled = false;
-      els.shopLoadMoreBtn.textContent = L("显示更多店铺", "Show more stores");
       updateResultStatus();
     }
   }
@@ -2284,6 +2382,7 @@ function renderFilterControls() {
 }
 
 function updateResultStatus() {
+  syncListPagination(state.mode);
   window.prismPhone?.sync();
   const product = state.mode === "product";
   const totalProducts = state.productsData?.total ?? 0;
@@ -2685,14 +2784,15 @@ function renderOfficialPriceAnchor() {
 }
 
 function renderProducts(append = false) {
+  const presentation = currentListPresentation();
+  append &&= listPresentation.product === presentation;
+  listPresentation.product = presentation;
   const items = state.allItems;
-  const total = Number(state.productsData?.visibleTotal ?? state.productsData?.total ?? 0);
-  const totalPages = Number(state.productsData?.totalPages ?? 1);
+  syncListPagination("product");
 
   if (items.length === 0) {
     els.productList.innerHTML = "";
     els.productEmpty.hidden = false;
-    els.loadMoreWrap.hidden = true;
     return;
   }
 
@@ -2702,16 +2802,6 @@ function renderProducts(append = false) {
     els.productList.insertAdjacentHTML("beforeend", items.filter((item) => !rendered.has(item.id)).map(renderProductRow).join(""));
   } else {
     els.productList.innerHTML = items.map(renderProductRow).join("");
-  }
-
-  if (state.page < totalPages && items.length < total) {
-    els.loadMoreWrap.hidden = false;
-    els.loadMoreBtn.textContent = L(
-      `显示更多商品（已展示 ${items.length} / ${total} 组）`,
-      `Show more (${items.length} / ${total} items)`,
-    );
-  } else {
-    els.loadMoreWrap.hidden = true;
   }
 }
 
@@ -2870,14 +2960,15 @@ function renderMainCategoryBadges(mainCategories, productCount, maxCount = 5) {
 
 /** 加载更多时只追加新店铺，保留已展示卡片及其焦点。 */
 function renderShops(append = false) {
+  const presentation = currentListPresentation();
+  append &&= listPresentation.shop === presentation;
+  listPresentation.shop = presentation;
   const shops = state.shopsData;
-  const total = Number(state.shopTotal ?? shops.length);
-  const totalPages = Number(state.shopTotalPages ?? 1);
+  syncListPagination("shop");
 
   if (shops.length === 0) {
     els.shopList.innerHTML = "";
     els.shopEmpty.hidden = false;
-    els.shopLoadMoreWrap.hidden = true;
     return;
   }
 
@@ -2947,16 +3038,6 @@ function renderShops(append = false) {
     els.shopList.insertAdjacentHTML("beforeend", cardsHtml);
   } else {
     els.shopList.innerHTML = cardsHtml;
-  }
-
-  if (state.shopPage < totalPages && shops.length < total) {
-    els.shopLoadMoreWrap.hidden = false;
-    els.shopLoadMoreBtn.textContent = L(
-      `显示更多店铺（已展示 ${shops.length} / ${total} 家）`,
-      `Show more stores (${shops.length} / ${total})`,
-    );
-  } else {
-    els.shopLoadMoreWrap.hidden = true;
   }
 }
 
@@ -3444,25 +3525,26 @@ function bindEvents() {
       destination.focus();
     });
     btn.addEventListener("click", () => {
-      if (btn.dataset.mode === "tools") {
+      const mode = btn.dataset.mode;
+      const current = els.toolsView.hidden ? state.mode : "tools";
+      if (mode === current) return;
+      if (mode === "tools") {
         displayHomeView(true);
         syncStateToUrl();
         return;
       }
-      if (!els.toolsView.hidden && btn.dataset.mode === state.mode) {
+      if (current === "tools" && mode === state.mode) {
         displayHomeView(false);
         syncStateToUrl();
-        // /?mode=tools 快速打开工具，第一次回到目录才请求列表。
-        if (!state.productsData && !state.productLoading && state.mode === "product") loadInitialResults();
+        ensureVisibleListPresentation();
+        const loading = mode === "shop" ? state.shopLoading : state.productLoading;
+        if (!loading && !canReuseList(mode)) loadInitialResults();
         return;
       }
       setFilterNotice("");
-      switchMode(btn.dataset.mode);
-      if (state.mode === "shop") {
-        fetchShops(false, { allowAutoClean: true });
-      } else {
-        fetchProducts(false, false, { cleanScope: resolveInitialCleanScope() });
-      }
+      switchMode(mode);
+      ensureVisibleListPresentation();
+      if (!canReuseList(mode)) loadInitialResults();
     });
   });
   tabs[0]?.parentElement.addEventListener("focusout", (event) => {
@@ -3724,14 +3806,10 @@ function bindEvents() {
   });
 
   els.loadMoreBtn.addEventListener("click", () => {
-    if (state.productLoading || state.page >= (state.productsData?.totalPages ?? 1)) return;
-    state.page += 1;
     fetchProducts(true, false, { preserveNotice: true });
   });
 
   els.shopLoadMoreBtn.addEventListener("click", () => {
-    if (state.shopLoading) return;
-    state.shopPage += 1;
     fetchShops(true, { preserveNotice: true });
   });
 
@@ -3878,6 +3956,7 @@ function bindEvents() {
       state.workbenchTrigger = null;
       closeWorkbenchModal();
     }
+    renderedResults.product = renderedResults.shop = null;
     readStateFromUrl();
     syncControlsFromState();
     switchMode(state.mode, !els.toolsView.hidden);
@@ -3986,6 +4065,7 @@ document.querySelector("#tabToolCount").textContent = els.toolsView.querySelecto
     try {
       const { syncShopFromBrowser } = await import('/browser-shop-preview.mjs?v=stock-bands');
       const { snapshot, result: saved } = await syncShopFromBrowser(submittedShopId, confirmedUrl);
+      renderedResults.product = renderedResults.shop = null;
       result.textContent = L(
         `同步成功：${snapshot.name}，读取 ${snapshot.count} 件，已写入 ${saved.itemCount} 件收录商品。`,
         `Synced: ${snapshot.name}. Read ${snapshot.count} items, saved ${saved.itemCount} indexed products.`,
@@ -4017,6 +4097,7 @@ document.querySelector("#tabToolCount").textContent = els.toolsView.querySelecto
       submittedShopId = data.shopId || '';
       next.hidden = true; back.hidden = true; preview.hidden = true;
       if (data.existing) { result.textContent = L('该店铺已收录，无需重复添加。', 'This shop is already indexed.'); return; }
+      renderedResults.product = renderedResults.shop = null;
       if (state.mode === 'shop') fetchShops(false);
       if (data.shopKind === 'self_hosted') {
         if (data.feedStatus === 'verified') {
@@ -4049,6 +4130,7 @@ document.addEventListener('click', async (event) => {
   try {
     const { syncShopFromBrowser } = await import('/browser-shop-preview.mjs?v=stock-bands');
     const { snapshot, result } = await syncShopFromBrowser(button.dataset.shopId, button.dataset.shopUrl);
+    renderedResults.product = renderedResults.shop = null;
     const synced = result?.lastSyncedAt ? formatSyncTime(result.lastSyncedAt) : null;
     const syncNote = synced ? L(` · 最近同步 ${synced}`, ` · Last synced ${synced}`) : "";
     const container = button.closest('.offer-row, .shop-card, .ph-offer, .ph-card');

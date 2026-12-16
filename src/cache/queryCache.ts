@@ -55,8 +55,9 @@ export async function catalogVersion(db: D1Database, url: URL, knownIndexes?: Ca
   return JSON.stringify([row?.products || "", row?.shops || ""]);
 }
 
-export async function cachedShopCount(url: URL, db: D1Database, version: string): Promise<number> {
+export async function cachedShopCount(url: URL, db: D1Database, version: string, freshUnfilteredCount?: number): Promise<number> {
   return cachedQuery(url, `shop-count:${version}`, async () => {
+    if (freshUnfilteredCount !== undefined) return freshUnfilteredCount;
     const row = await db.prepare("SELECT COUNT(*) AS total FROM shops").first<{ total: number }>();
     return Number(row?.total || 0);
   });

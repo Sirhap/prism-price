@@ -225,7 +225,7 @@ export async function handleGetProducts(
     )
       .bind(offerKey, ...(stockFilter?.params ?? []))
       .all<Record<string, unknown>>();
-    const observations = await readOfferObservations(env.DB, fullOffers.map(row => String(row.id)));
+    const observations = await readOfferObservations(env.DB, fullOffers.map(row => String(row.id)), stockFilter?.shopSyncTimes);
 
     return jsonPublic({
       items: [
@@ -515,12 +515,13 @@ export async function handleGetProducts(
     };
   });
 
-  const observations = await readOfferObservations(env.DB, items.flatMap(item => item.offers.map(offer => String(offer.id))));
+  const observations = await readOfferObservations(env.DB, items.flatMap(item => item.offers.map(offer => String(offer.id))), stockFilter?.shopSyncTimes);
   for (const item of items) {
     item.offers = item.offers.map(offer => {
       const observation = observations.get(String(offer.id));
       return {
-        ...offer, stockBand: observedStockBand(offer.stockCount, offer.stockStatus),
+        ...offer, shopProductCount: observation?.shopProductCount ?? offer.shopProductCount,
+        stockBand: observedStockBand(offer.stockCount, offer.stockStatus),
         ...stockWarning(observation ?? {}), lastSyncedAt: observation?.lastSyncedAt ?? null,
       };
     });
@@ -753,6 +754,112 @@ async function hasShopClosureGrace(db: D1Database): Promise<boolean> {
 /**
  * GET /api/shops - 返回店铺摘要列表（支持 fields=sync 极简清单、onlyInStock 过滤与分页搜索模式）
  */
+/** 品牌多选与卡片“主营类别”同源，不查询报价。 */
+function shopBrandCondition(shopBrands: readonly string[]): string | null {
+  return shopBrands.length
+    ? `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(product_summary_json) THEN product_summary_json ELSE '[]' END) AS summary
+       WHERE json_extract(summary.value, '$.group') IN (SELECT value FROM json_each(?))
+       AND CAST(json_extract(summary.value, '$.count') AS INTEGER) > 0)`
+    : null;
+}
+
+interface DirectoryRow {
+  id: string;
+  shop_name: string;
+  product_count: number;
+  last_synced_at: string | null;
+  manual_rank: number | null;
+  favorite_count: number;
+}
+
+// BINARY comparison in SQLite orders UTF-8 by codepoint, not UTF-16 by code unit.
+function textOrder(a: string, b: string): number {
+  if (a === b) return 0;
+  let i = 0;
+  while (i < a.length && i < b.length) {
+    const left = a.codePointAt(i)!;
+    const right = b.codePointAt(i)!;
+    if (left !== right) return left - right;
+    i += left > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
+/** Fresh evidence for the assistant; no page/facet scans or cached answer. */
+export async function readAiShopDirectory(
+  db: D1Database, { system, brands, publicCodesOnly }: {
+    system?: string; brands: readonly string[]; publicCodesOnly: boolean;
+  },
+): Promise<{ shops: { shopName: string }[]; total: number }> {
+  const caps = await getShopColumnCapabilities(db);
+  await ensureSeedShops(db, caps);
+  const src = shopReadSource(caps);
+  const conditions: string[] = [];
+  const params: string[] = [];
+  if (system) {
+    conditions.push("effective_system_type = ?");
+    params.push(system);
+  }
+  const brandFilter = shopBrandCondition(brands);
+  if (brandFilter) {
+    conditions.push(brandFilter);
+    params.push(JSON.stringify(brands));
+  }
+  if (publicCodesOnly) {
+    const { sql, params: codeParams } = integrationCodeCandidateFilter();
+    conditions.push(sql);
+    params.push(...codeParams);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const codeFields = publicCodesOnly ? ", description, shop_url, canonical_url, submitted_integration_code" : "";
+  type Result = DirectoryRow & Partial<Pick<ShopRecord, "description" | "shop_url" | "canonical_url">> & { submitted_integration_code?: string };
+  const matchesCode = (row: Result) => !publicCodesOnly || resolveIntegrationCodes(row).codes.length > 0;
+  const project = (rows: Result[]) => ({
+    shops: rows.slice(0, 6).map(row => ({ shopName: hideTelegramContacts(row.shop_name) })), total: rows.length,
+  });
+
+  try {
+    const cfg = await db.prepare("SELECT manual_rank_enabled FROM admin_settings WHERE id = 1").first<{ manual_rank_enabled: number }>();
+    if (!cfg) throw new Error("后台配置尚未初始化，请先执行数据库迁移");
+    const { results } = await db.prepare(`SELECT s.id, s.shop_name, s.product_count, s.last_synced_at, r.manual_rank,
+        COALESCE(r.favorite_count, 0) AS favorite_count ${codeFields}
+      FROM (SELECT * FROM ${src} ${where}) s LEFT JOIN shop_rank_settings r ON r.shop_id = s.id`)
+      .bind(...params).all<Result>();
+    const rank = (row: DirectoryRow) => cfg.manual_rank_enabled ? row.manual_rank : null;
+    const cmp = (a: DirectoryRow, b: DirectoryRow) => {
+      const x = rank(a);
+      const y = rank(b);
+      if (x === null && y !== null) return 1;
+      if (y === null && x !== null) return -1;
+      return (x ?? 0) - (y ?? 0) || b.favorite_count - a.favorite_count ||
+        (a.favorite_count === 0
+          ? (a.last_synced_at === null ? Number(b.last_synced_at !== null) :
+              b.last_synced_at === null ? -1 : textOrder(b.last_synced_at, a.last_synced_at))
+          : 0) ||
+        b.product_count - a.product_count || textOrder(a.id, b.id);
+    };
+    // Find the six best candidates while counting matches; don't sort the entire catalog.
+    let total = 0;
+    const selected: Result[] = [];
+    for (const row of results) {
+      if (!matchesCode(row)) continue;
+      total += 1;
+      if (selected.length === 6 && cmp(row, selected[5]) >= 0) continue;
+      const position = selected.findIndex(candidate => cmp(row, candidate) < 0);
+      selected.splice(position === -1 ? selected.length : position, 0, row);
+      if (selected.length > 6) selected.pop();
+    }
+    return { ...project(selected), total };
+  } catch (error) {
+    if (!/no such table/i.test(String(error))) throw error;
+    // Pre-settings databases retain the same SQL fallback order as the public listing.
+    const { results } = await db.prepare(`SELECT id, shop_name ${codeFields} FROM ${src} ${where}
+      ORDER BY sync_supported DESC, product_count DESC, stale_days ASC, updated_at DESC, id ASC`)
+      .bind(...params).all<Result>();
+    return project(results.filter(matchesCode));
+  }
+}
+
 export async function handleGetShops(url: URL,
                                      env: Env,
                                      liveAiDirectory = false): Promise<Response> {
@@ -815,11 +922,6 @@ export async function handleGetShops(url: URL,
   // AI submissions must read the directory now; the public shop page keeps its query caches.
   const query: typeof cachedQuery = liveAiDirectory ? (_url, _key, load) => load() : cachedQuery;
   const version = liveAiDirectory ? "live" : await catalogVersion(env.DB, url);
-  const countAllShops = async () => {
-    if (!liveAiDirectory) return cachedShopCount(url, env.DB, version);
-    const row = await env.DB.prepare("SELECT COUNT(*) AS total FROM shops").first<{ total: number }>();
-    return Number(row?.total || 0);
-  };
   const hasPageParam = url.searchParams.has("page");
   const page = positiveInteger(url.searchParams.get("page"), 1, 1_000_000);
   const pageSize = positiveInteger(url.searchParams.get("pageSize"), 36, 100);
@@ -880,20 +982,31 @@ export async function handleGetShops(url: URL,
   // 非法 systemType 不再抛出 HTTP 400 死锁，统一规范回退为 "all"
   const rawSystemType = (url.searchParams.get("systemType") || "all").trim();
   const systemType = rawSystemType.toLowerCase() === "all" ? undefined : normalizeShopSystem(rawSystemType);
-  // 品牌多选：与卡片展示的主营类别同源（product_summary_json），只读 shops 行，不扫 offers。
-  const summaryEntriesSql = "json_each(CASE WHEN json_valid(product_summary_json) THEN product_summary_json ELSE '[]' END)";
-  const brandCondition = shopBrands.length
-    ? `EXISTS (SELECT 1 FROM ${summaryEntriesSql} AS summary WHERE json_extract(summary.value, '$.group') IN (SELECT value FROM json_each(?)) AND CAST(json_extract(summary.value, '$.count') AS INTEGER) > 0)`
-    : null;
+  const brandCondition = shopBrandCondition(shopBrands);
   const allConditions = [...baseConditions, ...(systemType ? ["effective_system_type = ?"] : []), ...(brandCondition ? [brandCondition] : [])];
   const whereSql = allConditions.length ? `WHERE ${allConditions.join(" AND ")}` : "";
   const whereParams = [...baseParams, ...(systemType ? [systemType] : []), ...(brandCondition ? [JSON.stringify(shopBrands)] : [])];
 
+  let scannedSystemFacets = false;
   const facetRows = await query(url, `shop-facets:${version}:${JSON.stringify([terms, onlyInStock, hasDescription, hasIntegrationCode])}`, async () => {
     const { results } = await env.DB.prepare(`SELECT effective_system_type AS system_type, COUNT(*) AS cnt FROM ${shopSource} ${baseWhereSql} GROUP BY effective_system_type`)
       .bind(...baseParams).all<{ system_type: string; cnt: number }>();
+    scannedSystemFacets = true;
     return results;
   });
+  const countAllShops = async () => {
+    if (!liveAiDirectory) {
+      // Platform and brand selections are not part of the facet scope. If no
+      // base filter applies, this live scan already counted every shop.
+      // Sum raw rows: SQL NULL and the text "null" can share a JS object key.
+      const freshTotal = !baseWhereSql && scannedSystemFacets
+        ? facetRows.reduce((n, row) => n + Number(row.cnt), 0)
+        : undefined;
+      return cachedShopCount(url, env.DB, version, freshTotal);
+    }
+    const row = await env.DB.prepare("SELECT COUNT(*) AS total FROM shops").first<{ total: number }>();
+    return Number(row?.total || 0);
+  };
   const systemFacets: Record<string, number> = Object.fromEntries(Object.keys(SHOP_SYSTEMS).map((key) => [key, 0]));
   for (const row of facetRows || []) systemFacets[row.system_type] = Number(row.cnt);
   // 品牌 facets 只受基础条件影响（不含品牌自身），便于下拉展示各品牌可选店铺数。
@@ -1389,6 +1502,9 @@ async function handleAdminDeleteShop(shopId: string, request: Request, env: Env)
     return Response.json({ error: "请通过后台手动下架报价源门店" }, { status: 409 });
   }
   const result = await deleteShopById(env.DB, cleanId);
+  if (result.conflict) {
+    return Response.json({ error: "店铺数据刚刚发生变化，未删除。请稍后重试。", code: "SHOP_CHANGED_RETRY" }, { status: 409 });
+  }
   if (!result.deleted) {
     return Response.json({ error: "店铺不存在" }, { status: 404 });
   }

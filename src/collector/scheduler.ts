@@ -15,7 +15,7 @@ import { market16688Adapter } from "./adapters/market16688Adapter";
 import { confirmMissingMarket16688Offers, isMarket16688OfferKey, market16688ShopKey, normalizeMarket16688Url, type Market16688OfferVersion } from "../shared/market16688.mjs";
 import { ldxpShopKey, type LdxpOfferVersion } from "../shared/missingOffers.mjs";
 import { normalizeDescription } from "./adapters/fetcher";
-import { clearShopOffers, persistShopSnapshot, rebuildProductGroups, removeConfirmedLdxpOffers } from "./etl/hashAndDiff";
+import { changedRows, commitSnapshot, persistShopSnapshot, prepareClearShopOffers, prepareProductGroupWrites, removeConfirmedLdxpOffers, SnapshotConflict } from "./etl/hashAndDiff";
 import { createProductDetailBudget } from "./etl/productDetails";
 import { INITIAL_SHOPS } from "./seedShops";
 
@@ -276,23 +276,27 @@ export async function runSyncBatch(
       const nextRetry = new Date(Date.now() + backoffMs).toISOString();
       const staleDays = computeStaleDays(shop.last_synced_at, shop.stale_days);
 
-      await env.DB.prepare(
-        `UPDATE shops
-         SET consecutive_failures = ?, last_error = ?, next_sync_at = ?, stale_days = ?, sync_state = 'error'
-         WHERE id = ?`,
-      )
-        .bind(nextFailures, errMsg.slice(0, 300), nextRetry, staleDays, shop.id)
-        .run();
-
-      const clearedWrites = isTerminalShopError(errMsg) ? await clearShopOffers(env.DB, shop.id, nowIso) : 0;
-      totalWrites += 1 + clearedWrites;
+      let writes = 0;
+      if (!(err instanceof SnapshotConflict)) {
+        try {
+          const clear = isTerminalShopError(errMsg) ? await prepareClearShopOffers(env.DB, shop.id, nowIso) : [];
+          writes = changedRows(await commitSnapshot(env.DB, shop, [env.DB.prepare(
+            `UPDATE shops
+             SET consecutive_failures = ?, last_error = ?, next_sync_at = ?, stale_days = ?, sync_state = 'error'
+             WHERE id = ?`,
+          ).bind(nextFailures, errMsg.slice(0, 300), nextRetry, staleDays, shop.id), ...clear]));
+        } catch (writeError) {
+          if (!(writeError instanceof SnapshotConflict)) throw writeError;
+        }
+      }
+      totalWrites += writes;
       outcomes.push({
         shopId: shop.id,
         shopName: shop.shop_name,
         adapterType: shop.adapter_type,
         status: "failed",
         itemCount: 0,
-        estimatedWrites: 1 + clearedWrites,
+        estimatedWrites: writes,
         durationMs: Date.now() - shopStart,
         error: errMsg,
       });
@@ -455,53 +459,68 @@ export async function ingestPushedSnapshots(
       }
     }
 
-    if (entry.error) {
+    let res: Awaited<ReturnType<typeof persistShopSnapshot>>;
+    try {
+      if (entry.error) {
+        const nextFailures = (shop.consecutive_failures || 0) + 1;
+        const staleDays = computeStaleDays(shop.last_synced_at, shop.stale_days);
+
+        const clear = isTerminalShopError(entry.error) ? await prepareClearShopOffers(env.DB, shop.id, nowIso) : [];
+        const writes = changedRows(await commitSnapshot(env.DB, shop, [env.DB.prepare(
+          `UPDATE shops
+           SET consecutive_failures = ?, last_error = ?, stale_days = ?, sync_state = 'error', adapter_type = 'push_ingest'
+           WHERE id = ?`,
+        ).bind(nextFailures, entry.error.slice(0, 300), staleDays, shop.id), ...clear]));
+        failedCount += 1;
+        totalWrites += writes;
+        outcomes.push({
+          shopId: shop.id,
+          shopName: shop.shop_name,
+          adapterType: "push_ingest",
+          status: "failed",
+          itemCount: 0,
+          estimatedWrites: writes,
+          durationMs: Date.now() - shopStart,
+          error: entry.error,
+        });
+        continue;
+      }
+
+      if (!entry.snapshot) {
+        continue;
+      }
+
+      const observedItemKeys = entry.partial ? new Set(entry.snapshot.items.map((item) => item.itemKey)) : undefined;
+      if (observedItemKeys && !ldxpIdentity) {
+        const previous = await readStoredOffers(env.DB, shop.id);
+        mergePartialOffers(entry.snapshot, previous, observedItemKeys, missingOffers);
+      }
+      res = ldxpIdentity && missingOffers
+        ? await removeConfirmedLdxpOffers(env.DB, shop, missingOffers.filter(
+          (offer): offer is LdxpOfferVersion => offer.lastSyncedAt !== undefined,
+        ), nowIso)
+        : await persistShopSnapshot(env.DB, shop, entry.snapshot, nowIso, {
+          hasDescriptionColumn: cols.description,
+          observedItemKeys,
+          productDetailBudget: detailBudget,
+        });
+    } catch (error) {
+      if (!(error instanceof SnapshotConflict)) throw error;
+      // Each shop commits independently; don't replay a stale payload or
+      // prevent an unrelated shop in the same push from being processed.
       failedCount += 1;
-      const nextFailures = (shop.consecutive_failures || 0) + 1;
-      const staleDays = computeStaleDays(shop.last_synced_at, shop.stale_days);
-
-      await env.DB.prepare(
-        `UPDATE shops
-         SET consecutive_failures = ?, last_error = ?, stale_days = ?, sync_state = 'error', adapter_type = 'push_ingest'
-         WHERE id = ?`,
-      )
-        .bind(nextFailures, entry.error.slice(0, 300), staleDays, shop.id)
-        .run();
-
-      const terminal = isTerminalShopError(entry.error);
-      const clearedWrites = terminal ? await clearShopOffers(env.DB, shop.id, nowIso) : 0;
-      totalWrites += 1 + clearedWrites;
       outcomes.push({
         shopId: shop.id,
         shopName: shop.shop_name,
         adapterType: "push_ingest",
         status: "failed",
-        itemCount: 0,
-        estimatedWrites: 1 + clearedWrites,
+        itemCount: shop.product_count,
+        estimatedWrites: 0,
         durationMs: Date.now() - shopStart,
-        error: entry.error,
+        error: error.message,
       });
       continue;
     }
-
-    if (!entry.snapshot) {
-      continue;
-    }
-
-    const observedItemKeys = entry.partial ? new Set(entry.snapshot.items.map((item) => item.itemKey)) : undefined;
-    if (observedItemKeys && !ldxpIdentity) {
-      const previous = await readStoredOffers(env.DB, shop.id);
-      mergePartialOffers(entry.snapshot, previous, observedItemKeys, missingOffers);
-    }
-    const res = ldxpIdentity && missingOffers
-      ? await removeConfirmedLdxpOffers(env.DB, shop, missingOffers.filter(
-        (offer): offer is LdxpOfferVersion => offer.lastSyncedAt !== undefined,
-      ), nowIso)
-      : await persistShopSnapshot(env.DB, shop, entry.snapshot, nowIso, {
-        hasDescriptionColumn: cols.description,
-        observedItemKeys,
-        productDetailBudget: detailBudget,
-      });
     const activeAdapter = shop.adapter_type === "manual" || shop.adapter_type === "ka123_api"
       ? shop.adapter_type
       : "push_ingest";
@@ -697,10 +716,10 @@ export async function upsertAdminShops(
  */
 export async function deleteShopById(
   db: D1Database, shopId: string, closure?: { shopUrl: string; closedSince: string },
-): Promise<{ deleted: boolean }> {
+): Promise<{ deleted: true; conflict?: never } | { deleted: false; conflict?: true }> {
   const shopMatch = closure ? "id = ? AND shop_url = ? AND closed_since_at = ?" : "id = ?";
   const shopParams = closure ? [shopId, closure.shopUrl, closure.closedSince] : [shopId];
-  const existing = await db.prepare(`SELECT id FROM shops WHERE ${shopMatch}`).bind(...shopParams).first<{ id: string }>();
+  const existing = await db.prepare(`SELECT * FROM shops WHERE ${shopMatch}`).bind(...shopParams).first<ShopRecord>();
   if (!existing) return { deleted: false };
 
   const { results: affected } = await db.prepare("SELECT DISTINCT group_key FROM offers WHERE shop_id = ?")
@@ -710,12 +729,16 @@ export async function deleteShopById(
   // Recheck the closure in the deletion transaction in case another collector saw the store reopen.
   const childGuard = closure ? ` AND EXISTS (SELECT 1 FROM shops WHERE ${shopMatch})` : "";
   const childParams = closure ? [shopId, ...shopParams] : [shopId];
-  const [, , deleted] = await db.batch([
-    db.prepare(`DELETE FROM offers WHERE shop_id = ?${childGuard}`).bind(...childParams),
-    db.prepare(`DELETE FROM shop_daily_snapshots WHERE shop_id = ?${childGuard}`).bind(...childParams),
-    db.prepare(`DELETE FROM shops WHERE ${shopMatch}`).bind(...shopParams),
-  ]);
-  if (!deleted.meta.changes) return { deleted: false };
-  if (affectedKeys.length) await rebuildProductGroups(db, affectedKeys, new Date().toISOString());
-  return { deleted: true };
+  try {
+    const [, , , deleted] = await commitSnapshot(db, existing, [
+      db.prepare(`DELETE FROM offers WHERE shop_id = ?${childGuard}`).bind(...childParams),
+      db.prepare(`DELETE FROM shop_daily_snapshots WHERE shop_id = ?${childGuard}`).bind(...childParams),
+      db.prepare(`DELETE FROM shops WHERE ${shopMatch}`).bind(...shopParams),
+      ...prepareProductGroupWrites(db, affectedKeys, new Date().toISOString()),
+    ]);
+    return deleted.meta.changes ? { deleted: true } : { deleted: false };
+  } catch (error) {
+    if (error instanceof SnapshotConflict) return { deleted: false, conflict: true };
+    throw error;
+  }
 }

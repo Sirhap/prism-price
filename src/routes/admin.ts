@@ -591,7 +591,12 @@ async function readRecentSyncRuns(db: D1Database, limit = 10) {
 export async function handleAdminRoute(req: Request, env: Env): Promise<Response | null> {
   const url = new URL(req.url), path = url.pathname, db = env.DB;
   if (path === '/api/public-settings' && req.method === 'GET') {
-    const s = await settings(db); const {results}=await db.prepare('SELECT system_type FROM open_store_urls').all<{system_type:string}>(); return json({ favoritesEnabled: !!s.favorites_enabled, submissionsEnabled: !!s.submissions_enabled, openStoreTypes:['ldxp',...results.map(r=>r.system_type)] });
+    const s = await db.prepare(`SELECT favorites_enabled, submissions_enabled,
+      (SELECT json_group_array(system_type ORDER BY system_type) FROM open_store_urls) AS store_types
+      FROM admin_settings WHERE id = 1`).first<{ favorites_enabled: number; submissions_enabled: number; store_types: string }>();
+    if (!s) throw new Error('后台配置尚未初始化，请先执行数据库迁移');
+    return json({ favoritesEnabled: !!s.favorites_enabled, submissionsEnabled: !!s.submissions_enabled,
+      openStoreTypes: ['ldxp', ...JSON.parse(s.store_types) as string[]] });
   }
   if (path === '/go/open-store' && req.method === 'GET') {
     const type = url.searchParams.get('type');
@@ -601,7 +606,9 @@ export async function handleAdminRoute(req: Request, env: Env): Promise<Response
       if (!row?.url) return new Response('该平台暂未配置开店地址', {status:404,headers});
       return Response.redirect(row.url,302);
     }
-    return Response.redirect((await settings(db)).open_store_url,302);
+    const openStoreUrl = await db.prepare('SELECT open_store_url FROM admin_settings WHERE id = 1').first<string>('open_store_url');
+    if (openStoreUrl === null) throw new Error('后台配置尚未初始化，请先执行数据库迁移');
+    return Response.redirect(openStoreUrl,302);
   }
   if (path === '/api/visit' && req.method === 'POST') {
     if (!originOk(req)) return json({error:'请求来源不匹配'},403);
@@ -701,8 +708,7 @@ export async function handleAdminRoute(req: Request, env: Env): Promise<Response
   if (path === '/api/control/catalog' && req.method === 'GET') {
     const caps = await getShopColumnCapabilities(db);
     const src = shopReadSource(caps);
-    const [shopCountRow, systemRes, catalogSummary, brandRes] = await Promise.all([
-      db.prepare(`SELECT COUNT(*) AS total FROM ${src}`).first<{ total: number }>(),
+    const [systemRes, catalogSummary, brandRes] = await Promise.all([
       db.prepare(`SELECT
         effective_system_type AS system_type,
         COUNT(*) AS shop_count,
@@ -724,7 +730,7 @@ export async function handleAdminRoute(req: Request, env: Env): Promise<Response
         FROM product_groups GROUP BY brand_group ORDER BY offer_count DESC, group_count DESC LIMIT 15`).all<{ brand: string; group_count: number; offer_count: number; min_price: number | null }>(),
     ]);
     return json({
-      totalShops: Number(shopCountRow?.total || 0),
+      totalShops: (systemRes.results || []).reduce((total, row) => total + Number(row.shop_count || 0), 0),
       systems: (systemRes.results || []).map(row => ({
         systemType: row.system_type || 'unknown',
         label: SHOP_SYSTEMS[(row.system_type || 'unknown') as keyof typeof SHOP_SYSTEMS] || row.system_type || '未知',
@@ -1026,6 +1032,7 @@ export async function handleAdminRoute(req: Request, env: Env): Promise<Response
     const id=typeof d.shopId==='string' ? d.shopId.trim() : '';
     if (!id || id.length>128) return json({error:'店铺 ID 无效'},400);
     const result=await deleteShopById(db,id);
+    if (result.conflict) return json({error:'店铺数据刚刚发生变化，未删除。请稍后重试。',code:'SHOP_CHANGED_RETRY'},409);
     if (!result.deleted) return json({error:'店铺不存在'},404);
     await db.prepare('UPDATE admin_settings SET revision=revision+1 WHERE id=1').run();
     return json({ok:true,deleted:true});

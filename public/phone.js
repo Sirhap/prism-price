@@ -405,8 +405,14 @@
     if (phoneLayout.matches === root.isConnected) return;
     if (phoneLayout.matches) mount();
     else unmount();
-    if (state.allItems.length) renderProducts();
-    if (state.shopsData.length) renderShops();
+    if (typeof ensureVisibleListPresentation === "function") {
+      ensureVisibleListPresentation();
+    } else {
+      // An open desktop tab from before deployment may lazy-load this newer
+      // script on rotation. Preserve the previous rendering path for its app.js.
+      if (state.allItems.length) renderProducts();
+      if (state.shopsData.length) renderShops();
+    }
     updateResultStatus();
     resize();
   }

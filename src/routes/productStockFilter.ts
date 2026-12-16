@@ -76,6 +76,7 @@ export function stockCatalogWindowStart(time: number): number {
 export interface StockFilter {
   catalogScope: string;
   indexed: boolean;
+  shopSyncTimes: boolean;
   visibleOffer: string;
   hiddenOfferClause: string;
   hiddenOffersSql: string;
@@ -90,8 +91,9 @@ export async function resolveProductStockFilter(
 ): Promise<StockFilter | null> {
   if (!hideRecent && !hideLastSync) return null;
   const columns = await db.prepare(`SELECT
-    EXISTS(SELECT 1 FROM pragma_table_info('shops') WHERE name = 'last_full_sync_at') AS sync_times,
-    EXISTS(SELECT 1 FROM pragma_table_info('shops') WHERE name = 'last_closed_at') AS closure_grace`)
+    COALESCE(MAX(name = 'last_full_sync_at'), 0) AS sync_times,
+    COALESCE(MAX(name = 'last_closed_at'), 0) AS closure_grace
+    FROM pragma_table_info('shops')`)
     .first<{ sync_times: number; closure_grace: number }>();
   const stockCondition = hideLastSync
     ? "o.stock_count = 0"
@@ -122,6 +124,7 @@ export async function resolveProductStockFilter(
   const indexed = Boolean(useIndexes && columns?.sync_times && columns.closure_grace);
   return {
     indexed,
+    shopSyncTimes: Boolean(columns?.sync_times),
     catalogScope: indexed ? indexedStockScope(!hideLastSync) : `hidden_offers AS MATERIALIZED (${hiddenOffersSql})`,
     visibleOffer: indexed ? INDEXED_VISIBLE : VISIBLE_OFFER,
     hiddenOfferClause,
@@ -219,6 +222,27 @@ export function stockCatalogGroupsSql(
   const bonus = indexed
     ? `CASE WHEN a.affected_group_key IS NULL THEN ${ranking.bonus} ELSE COALESCE(${visibleBonus("a.affected_group_key")}, 0) END`
     : `COALESCE(a.bonus, ${ranking.bonus})`;
+  if (predicate) {
+    // The scopes cannot overlap. Fully hidden groups never reach available_groups,
+    // and unchanged groups do not need a join to every recalculated group.
+    const description = needsLeadShop ? "p.display_name, p.shop_category" : "NULL AS display_name, NULL AS shop_category";
+    const common = `p.group_key, p.brand_group, ${description},
+      p.attr_sms, p.attr_type, p.attr_plan, p.attr_duration, p.updated_at`;
+    return `WITH ${catalogScope}, ${ranking.ctes} ${shopMatchCtes} affected_groups AS MATERIALIZED (
+      SELECT DISTINCT group_key AS affected_group_key FROM hidden_offers
+    ), ${candidates} ${available}, stock_filtered_groups AS (
+      SELECT ${common}, p.min_price, p.shop_count, p.offer_count,
+        ${needsLeadShop ? "p.lead_shop_name" : "NULL"} AS lead_shop_name,
+        ${recommendsShops ? ranking.bonus : "0"} AS recommendation_bonus
+      FROM product_groups p ${ranking.join}
+      WHERE p.group_key NOT IN (SELECT affected_group_key FROM affected_groups) ${unchangedSearch}
+      UNION ALL
+      SELECT ${common}, a.min_price, a.shop_count, a.offer_count,
+        ${needsLeadShop ? lead : "NULL"} AS lead_shop_name,
+        ${recommendsShops ? bonus : "0"} AS recommendation_bonus
+      FROM available_groups a CROSS JOIN product_groups p ON p.group_key = a.affected_group_key ${ranking.join}
+    )`;
+  }
   return `WITH ${catalogScope}, ${ranking.ctes} ${shopMatchCtes} affected_groups AS MATERIALIZED (
     SELECT DISTINCT group_key AS affected_group_key FROM hidden_offers
   ), ${candidates} ${available}, stock_filtered_groups AS (

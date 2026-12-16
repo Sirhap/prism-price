@@ -14,7 +14,7 @@ import { prepareProductDetails, type ProductDetailBudget } from "./productDetail
 import type { LdxpOfferVersion } from "../../shared/missingOffers.mjs";
 import { market16688ShopKey, normalizeMarket16688Url } from "../../shared/market16688.mjs";
 import { offerLastSyncedAt } from "./offerSyncTimes";
-import { observeZeroStock, stockWarningDay } from "./stockObservations";
+import { prepareZeroStockObservations } from "./stockObservations";
 
 const snapshotBrandRules: readonly BrandRule[] = brandRules;
 
@@ -101,134 +101,62 @@ function applyReviewedOfferGroup(offer: NormalizedOffer, previous?: Record<strin
   };
 }
 
-interface OfferWithShopRow {
-  id: string;
-  shop_id: string;
-  group_key: string;
-  clean_name: string;
-  brand_group: string;
-  shop_category: string;
-  attr_type: string;
-  attr_plan: string;
-  attr_duration: string;
-  attr_warranty: string;
-  attr_sms: string;
-  attr_region: string;
-  price: number;
-  stock_count: number | null;
-  stock_status: StockStatus;
-  stock_zero_day?: string | null;
-  stock_zero_days?: number;
-  item_url: string;
-  updated_at: string;
-  shop_name: string;
-  shop_url: string;
-  telegram: string;
-  stale_days: number;
-  shop_product_count: number;
-  middle_prices: string;
-  total_offers: number;
-  max_price: number;
-  distinct_shops: number;
-}
 
 /**
- * 按固定语句数分片执行 db.batch，避免超大店铺（如 600+ 商品）单次请求超过 D1 批大小上限
+ * Read the definitive offer rows inside the same D1 transaction as the mutation.
+ * This avoids publishing the new hash before the previews exist, and the next
+ * request cannot overwrite another shop's contribution with an earlier aggregate.
  */
-async function executeStatementChunks(
+export function prepareProductGroupWrites(
   db: D1Database,
-  statements: D1PreparedStatement[],
-  chunkSize = 150,
-): Promise<number> {
-  let rowsWritten = 0;
-  for (let i = 0; i < statements.length; i += chunkSize) {
-    const results = await db.batch(statements.slice(i, i + chunkSize));
-    rowsWritten += results.reduce((total, result) => total + result.meta.rows_written, 0);
-  }
-  return rowsWritten;
-}
-
-/**
- * 重建受影响的同款商品组聚合表；将分片读取合为一次 batch，控制大店重分类的 D1 调用数。
- */
-export async function rebuildProductGroups(
-  db: D1Database,
-  groupKeys: string[],
+  groupKeys: Iterable<string>,
   nowIso: string,
-): Promise<number> {
-  return executeStatementChunks(db, await prepareProductGroupWrites(db, groupKeys, nowIso));
-}
-
-async function prepareProductGroupWrites(
-  db: D1Database,
-  groupKeys: string[],
-  nowIso: string,
-  removal?: { ids: string[]; shopId: string; itemCount: number },
-): Promise<D1PreparedStatement[]> {
-  if (!groupKeys.length) return [];
-  const excludedIds = removal ? JSON.stringify(removal.ids) : null;
-
-  // D1 限制单条 SQL 最多 100 个绑定参数，按每片 80 个 key 分批拉取
-  // 只有前 12 条预览需要完整报价。中位数只传回中间两个价格，由 calculateMedian 统一按分取整。
-  // 同价按原索引的 rowid 排序，避免新索引按报价 ID 排序后改变预览店铺。
-  const groupedRows = new Map<string, OfferWithShopRow[]>();
-  const chunkSize = 80;
-  const readStatements: D1PreparedStatement[] = [];
-
-  for (let i = 0; i < groupKeys.length; i += chunkSize) {
-    const chunk = groupKeys.slice(i, i + chunkSize);
-    const placeholders = chunk.map(() => "?").join(", ");
-    readStatements.push(db
-      .prepare(
-        `SELECT o.*, s.shop_name, s.shop_url, s.telegram, s.stale_days,
-          s.product_count AS shop_product_count, g.total_offers, g.max_price, g.distinct_shops,
-          json_extract(g.prices, '$[' || ((g.total_offers - 1) / 2) || ']', '$[' || (g.total_offers / 2) || ']') AS middle_prices
-        FROM (
-          SELECT group_key, json_group_array(price ORDER BY price) AS prices,
-            COUNT(*) AS total_offers, MAX(price) AS max_price, COUNT(DISTINCT shop_id) AS distinct_shops
-          FROM offers
-          WHERE group_key IN (${placeholders})
-          ${excludedIds ? "AND id NOT IN (SELECT value FROM json_each(?))" : ""}
-          GROUP BY group_key
-        ) g CROSS JOIN offers o ON o.rowid IN (
-          SELECT rowid FROM offers WHERE group_key = g.group_key
-          ${excludedIds ? "AND id NOT IN (SELECT value FROM json_each(?))" : ""}
-          ORDER BY price, rowid LIMIT ${PRODUCT_OFFER_PREVIEW_LIMIT}
-        )
-        INNER JOIN shops s ON s.id = o.shop_id
-        ORDER BY o.price, o.rowid`,
-      )
-      .bind(...chunk, ...(excludedIds ? [excludedIds, excludedIds] : [])));
-  }
-
-  // D1 的 invocation query 配额按 batch 调用计数，而不是其中的语句数。
-  // 每条 SELECT 仍最多绑定 80 个 key，保留原有单语句绑定上限与价格排序。
-  const readResults = await db.batch<OfferWithShopRow>(readStatements);
-  for (const { results } of readResults) {
-    for (const row of results || []) {
-      let bucket = groupedRows.get(row.group_key);
-      if (!bucket) {
-        bucket = [];
-        groupedRows.set(row.group_key, bucket);
-      }
-      bucket.push(row);
-    }
-  }
-
+  removeEmpty = true,
+): D1PreparedStatement[] {
+  const keys = [...new Set(groupKeys)];
   const statements: D1PreparedStatement[] = [];
-
-  // 每组 22 个参数，4 组合写不超过 D1 的 100 个绑定参数上限。
-  const pending: (string | number)[][] = [];
-  function flushGroups() {
-    if (!pending.length) return;
-    const values = pending.map(row => `(${row.map(() => "?").join(",")})`).join(",");
-    statements.push(db.prepare(`INSERT INTO product_groups (
+  for (let i = 0; i < keys.length; i += 80) {
+    const chunk = keys.slice(i, i + 80);
+    const marks = chunk.map(() => "?").join(", ");
+    if (removeEmpty) {
+      statements.push(db.prepare(`DELETE FROM product_groups
+        WHERE group_key IN (${marks})
+          AND NOT EXISTS (SELECT 1 FROM offers WHERE offers.group_key = product_groups.group_key)`).bind(...chunk));
+    }
+    statements.push(db.prepare(`WITH totals AS (
+      SELECT group_key, json_group_array(price ORDER BY price) AS prices,
+        COUNT(*) AS offer_count, MAX(price) AS max_price, COUNT(DISTINCT shop_id) AS shop_count
+      FROM offers WHERE group_key IN (${marks}) GROUP BY group_key
+    )
+    INSERT INTO product_groups (
       group_key, display_name, brand_group, shop_category,
       attr_type, attr_plan, attr_duration, attr_warranty, attr_sms, attr_region,
       min_price, median_price, max_price, shop_count, offer_count,
       lead_shop_id, lead_shop_name, lead_shop_url, lead_item_url,
       stock_status, offers_preview_json, updated_at
-    ) VALUES ${values}
+    )
+    SELECT g.group_key, lead.clean_name, lead.brand_group, lead.shop_category,
+      lead.attr_type, lead.attr_plan, lead.attr_duration, lead.attr_warranty, lead.attr_sms, lead.attr_region,
+      lead.price, CAST((CAST(json_extract(g.prices, '$[' || ((g.offer_count - 1) / 2) || ']') * 100 + 0.5 AS INTEGER) +
+        CAST(json_extract(g.prices, '$[' || (g.offer_count / 2) || ']') * 100 + 0.5 AS INTEGER)) / 2.0 + 0.5 AS INTEGER) / 100.0,
+      g.max_price, g.shop_count, g.offer_count, s.id, s.shop_name, s.shop_url, lead.item_url,
+      lead.stock_status, (
+        SELECT json_group_array(json_object(
+          'id', o.id, 'shopId', o.shop_id, 'shopName', sa.shop_name, 'shopUrl', sa.shop_url,
+          'telegram', sa.telegram, 'price', o.price, 'stockCount', o.stock_count, 'stockStatus', o.stock_status,
+          'itemUrl', o.item_url, 'updatedAt', o.updated_at, 'staleDays', sa.stale_days
+        ) ORDER BY o.price, o.rowid)
+        FROM offers o JOIN shops sa ON sa.id = o.shop_id
+        WHERE o.rowid IN (
+          SELECT rowid FROM offers WHERE group_key = g.group_key
+          ORDER BY price, rowid LIMIT ${PRODUCT_OFFER_PREVIEW_LIMIT}
+        )
+      ), ?
+    FROM totals g CROSS JOIN offers lead ON lead.rowid = (
+      SELECT rowid FROM offers WHERE group_key = g.group_key ORDER BY price, rowid LIMIT 1
+    )
+    JOIN shops s ON s.id = lead.shop_id
+    WHERE 1
     ON CONFLICT(group_key) DO UPDATE SET
       display_name = excluded.display_name,
       brand_group = excluded.brand_group,
@@ -250,66 +178,51 @@ async function prepareProductGroupWrites(
       lead_item_url = excluded.lead_item_url,
       stock_status = excluded.stock_status,
       offers_preview_json = excluded.offers_preview_json,
-      updated_at = excluded.updated_at`)
-      .bind(...pending.flat()));
-    pending.length = 0;
+      updated_at = excluded.updated_at`).bind(...chunk, nowIso));
   }
-
-  for (const groupKey of groupKeys) {
-    const rows = groupedRows.get(groupKey);
-    if (!rows || rows.length === 0) {
-      statements.push(db.prepare("DELETE FROM product_groups WHERE group_key = ?").bind(groupKey));
-      continue;
-    }
-
-    const lead = rows[0];
-    const medianPrice = calculateMedian(JSON.parse(lead.middle_prices));
-
-    const previewOffers = rows.slice(0, PRODUCT_OFFER_PREVIEW_LIMIT).map((row) => ({
-      id: row.id,
-      shopId: row.shop_id,
-      shopName: row.shop_name,
-      shopUrl: row.shop_url,
-      telegram: row.telegram,
-      price: row.price,
-      stockCount: row.stock_count,
-      stockStatus: row.stock_status,
-      stockWarningDay: stockWarningDay(row),
-      itemUrl: row.item_url,
-      updatedAt: row.updated_at,
-      staleDays: row.stale_days,
-      shopProductCount: removal?.shopId === row.shop_id ? removal.itemCount : row.shop_product_count,
-    }));
-
-    pending.push([
-      groupKey,
-      lead.clean_name,
-      lead.brand_group,
-      lead.shop_category,
-      lead.attr_type,
-      lead.attr_plan,
-      lead.attr_duration,
-      lead.attr_warranty,
-      lead.attr_sms,
-      lead.attr_region,
-      lead.price,
-      medianPrice,
-      lead.max_price,
-      lead.distinct_shops,
-      lead.total_offers,
-      lead.shop_id,
-      lead.shop_name,
-      lead.shop_url,
-      lead.item_url,
-      lead.stock_status,
-      JSON.stringify(previewOffers),
-      nowIso,
-    ]);
-    if (pending.length === 4) flushGroups();
-  }
-  flushGroups();
-
   return statements;
+}
+
+export function changedRows(results: D1Result[]): number {
+  return results.reduce((total, result) => total + result.meta.rows_written, 0);
+}
+
+const SNAPSHOT_VERSION_MATCH = `id = ? AND content_hash IS ? AND updated_at IS ?
+  AND (last_synced_at IS ? OR last_synced_at < ?)
+  AND consecutive_failures IS ? AND product_count IS ? AND shop_url IS ? AND sync_state IS ?`;
+
+function snapshotVersionValues(shop: ShopRecord, observedThrough?: string) {
+  return [shop.id, shop.content_hash, shop.updated_at, shop.last_synced_at, observedThrough ?? null, shop.consecutive_failures,
+    shop.product_count, shop.shop_url, shop.sync_state] as const;
+}
+
+/**
+ * Abort on content/state conflicts. A newer observation can follow an
+ * intervening heartbeat when the content and failure state haven't changed.
+ */
+function snapshotVersionGuard(db: D1Database, shop: ShopRecord, observedThrough?: string): D1PreparedStatement {
+  return db.prepare(`SELECT json(CASE WHEN EXISTS (
+    SELECT 1 FROM shops WHERE ${SNAPSHOT_VERSION_MATCH}
+  ) THEN 'null' ELSE 'stale snapshot' END)`).bind(...snapshotVersionValues(shop, observedThrough));
+}
+
+export class SnapshotConflict extends Error {
+  constructor(cause: unknown, message = "店铺在同步期间已更新，请重新读取后同步") {
+    super(message, { cause });
+  }
+}
+
+export async function commitSnapshot(
+  db: D1Database, shop: ShopRecord, statements: D1PreparedStatement[], observedThrough?: string,
+) {
+  try {
+    return await db.batch([snapshotVersionGuard(db, shop, observedThrough), ...statements]);
+  } catch (error) {
+    if (/malformed JSON/i.test(String(error))) {
+      throw new SnapshotConflict(error);
+    }
+    throw error;
+  }
 }
 
 /** Remove only the confirmed row versions and rebuild their catalog entries in the same transaction. */
@@ -338,7 +251,7 @@ export async function removeConfirmedLdxpOffers(
   const idSet = new Set(ids);
   const remaining = offers.filter(offer => !idSet.has(offer.id));
   const groups = [...new Set(removed.map(offer => offer.group_key))];
-  const groupWrites = await prepareProductGroupWrites(db, groups, nowIso, { ids, shopId: shop.id, itemCount: remaining.length });
+  const groupWrites = prepareProductGroupWrites(db, groups, nowIso);
   // Abort the transaction if a concurrent sync changed the shop or a confirmed quote after the read.
   const rowVersions = removed.map(({ id, updatedAt, observedAt }) => ({ id, updatedAt, observedAt }));
   const checkVersion = db.prepare(`SELECT json(CASE WHEN EXISTS (
@@ -365,7 +278,7 @@ export async function removeConfirmedLdxpOffers(
     };
   } catch (error) {
     if (/malformed JSON/i.test(String(error))) {
-      throw new Error("复核期间店铺或报价已更新，请重新同步后再确认下架", { cause: error });
+      throw new SnapshotConflict(error, "复核期间店铺或报价已更新，请重新同步后再确认下架");
     }
     throw error;
   }
@@ -374,34 +287,20 @@ export async function removeConfirmedLdxpOffers(
 /**
  * 清理已关停、永久封禁或全店清零店铺的历史在售报价，并级联清理或重算受影响同款商品组
  */
-export async function clearShopOffers(
+export async function prepareClearShopOffers(
   db: D1Database,
   shopId: string,
   nowIso: string,
-): Promise<number> {
-  const { results: existingOfferGroups } = await db
-    .prepare("SELECT DISTINCT group_key FROM offers WHERE shop_id = ?")
-    .bind(shopId)
-    .all<{ group_key: string }>();
-
-  const affectedKeys = (existingOfferGroups || []).map((row) => row.group_key);
-  if (affectedKeys.length === 0) {
-    return 0;
-  }
-
-  await db.batch([
+): Promise<D1PreparedStatement[]> {
+  const { results } = await db.prepare("SELECT DISTINCT group_key FROM offers WHERE shop_id = ?")
+    .bind(shopId).all<{ group_key: string }>();
+  if (!results.length) return [];
+  return [
     db.prepare("DELETE FROM offers WHERE shop_id = ?").bind(shopId),
-    db
-      .prepare(
-        `UPDATE shops
-         SET product_count = 0, product_summary_json = '[]', content_hash = '', updated_at = ?
-         WHERE id = ?`,
-      )
-      .bind(nowIso, shopId),
-  ]);
-
-  const groupWrites = await rebuildProductGroups(db, affectedKeys, nowIso);
-  return 2 + groupWrites;
+    db.prepare(`UPDATE shops SET product_count = 0, product_summary_json = '[]', content_hash = '', updated_at = ?
+      WHERE id = ?`).bind(nowIso, shopId),
+    ...prepareProductGroupWrites(db, results.map(row => row.group_key), nowIso),
+  ];
 }
 
 export interface PersistSnapshotOptions {
@@ -476,27 +375,29 @@ export async function persistShopSnapshot(
     normalizationVersion: SNAPSHOT_NORMALIZATION_VERSION, unchanged, observedKeys,
   });
   if (unchanged && !details?.changed) {
-    const observed = await observeZeroStock(db, zeroStockOfferIds, nowIso);
-    const stockWrites = observed.writes + await rebuildProductGroups(db, [...new Set(observed.groups)], nowIso);
+    const stockObservations = await prepareZeroStockObservations(db, zeroStockOfferIds, nowIso);
     const shopUpdate = db.prepare(`UPDATE shops SET ${descriptionChanged ? "description = ?, " : ""}${fullSyncSql}
       last_synced_at = ?, next_sync_at = ?, consecutive_failures = 0, last_error = '', stale_days = 0, sync_state = 'ready'
-      ${descriptionChanged ? ", updated_at = ?" : ""} WHERE id = ?`)
+      ${descriptionChanged ? ", updated_at = ?" : ""} WHERE ${SNAPSHOT_VERSION_MATCH}`)
       .bind(...(descriptionChanged ? [nextDescription] : []), ...(fullSyncAt ? [fullSyncAt] : []),
-        nowIso, nextSyncAt, ...(descriptionChanged ? [nowIso] : []), shop.id);
+        nowIso, nextSyncAt, ...(descriptionChanged ? [nowIso] : []), ...snapshotVersionValues(shop, nowIso));
+    const observations = [
+      ...(details?.writes ?? []),
+      ...(partialObservation ? [partialObservation] : []),
+      ...stockObservations,
+    ];
     let extraWrites = 0;
-    const observations = [...(details?.writes ?? []), ...(partialObservation ? [partialObservation] : [])];
     if (observations.length) {
-      const results = await db.batch([...observations, shopUpdate]);
-      extraWrites = results.slice(0, -1).reduce((sum, result) => sum + result.meta.rows_written, 0);
-    } else {
-      await shopUpdate.run();
+      const results = await commitSnapshot(db, shop, [...observations, shopUpdate], nowIso);
+      extraWrites = changedRows(results.slice(1, -1));
+    } else if (!(await shopUpdate.run()).meta.changes) {
+      throw new SnapshotConflict(null);
     }
-
     return {
       status: "unchanged",
       contentHash: newHash,
       itemCount: snapshot.items.length,
-      estimatedWrites: 1 + extraWrites + stockWrites,
+      estimatedWrites: 1 + extraWrites,
       descriptionUpdated: descriptionChanged,
     };
   }
@@ -533,9 +434,9 @@ export async function persistShopSnapshot(
     const previous = existing.get(offer.id);
     if (previous) affectedGroups.add(String(previous.group_key));
   }
-  // 聚合预览嵌入店名、网址和商品数，元数据改变时同步刷新相关组。
+  // 店名、联系方式仍在预览中；商品数由报价观察查询实时补齐。
   if (shop.shop_name !== snapshot.shopName ||
-      shop.telegram !== snapshot.telegram || shop.product_count !== normalizedOffers.length || shop.stale_days !== 0) {
+      shop.telegram !== snapshot.telegram || shop.stale_days !== 0) {
     for (const row of existingRows || []) affectedGroups.add(String(row.group_key));
     for (const offer of normalizedOffers) affectedGroups.add(offer.groupKey);
   }
@@ -544,10 +445,36 @@ export async function persistShopSnapshot(
   const shopMinPrice = pricesSorted.length ? pricesSorted[0] : null;
   const shopMedianPrice = pricesSorted.length ? calculateMedian(pricesSorted) : null;
 
-  const batchStmts: D1PreparedStatement[] = removed.map((row) =>
-    db.prepare("DELETE FROM offers WHERE id = ? AND shop_id = ?").bind(row.id, shop.id));
+  const batchStmts: D1PreparedStatement[] = [];
+  // Bound the JSON bind by bytes, not by item count. The same batch still
+  // commits the whole shop atomically.
+  let removedIds: string[] = [];
+  let removedBytes = 0;
+  const flushRemoved = () => {
+    if (!removedIds.length) return;
+    batchStmts.push(db.prepare("DELETE FROM offers WHERE shop_id = ? AND id IN (SELECT value FROM json_each(?))")
+      .bind(shop.id, JSON.stringify(removedIds)));
+    removedIds = [];
+    removedBytes = 0;
+  };
+  for (const { id } of removed) {
+    const key = String(id);
+    const bytes = key.length * 6 + 3;
+    if (removedBytes + bytes > 100_000) flushRemoved();
+    removedIds.push(key);
+    removedBytes += bytes;
+  }
+  flushRemoved();
 
-  // 每条报价 18 个参数，按原顺序合写，保留重复 ID 的覆盖顺序。
+  // Keep the existing batched UPSERT for new rows, repeated IDs and mixed
+  // changes. A pure stock refresh can leave price/classification indexes alone.
+  const onlyStockChanges = incomingIds.size === normalizedOffers.length && changedOffers.every(offer => {
+    const previous = existing.get(offer.id);
+    return previous && columns.every(([key, column]) =>
+      key === "stockCount" || key === "stockStatus" || offer[key] === previous[column]);
+  });
+  const updatedColumns = onlyStockChanges ? ["stock_count", "stock_status"] : columns.map(([, column]) => column);
+  const update = [...updatedColumns, "updated_at"].map(field => `${field} = excluded.${field}`).join(", ");
   for (let start = 0; start < changedOffers.length; start += 5) {
     const chunk = changedOffers.slice(start, start + 5);
     const values = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(",");
@@ -559,13 +486,7 @@ export async function persistShopSnapshot(
             attr_type, attr_plan, attr_duration, attr_warranty, attr_sms, attr_region,
             price, stock_count, stock_status, item_url, updated_at
           ) VALUES ${values}
-          ON CONFLICT(id) DO UPDATE SET
-            group_key = excluded.group_key, raw_name = excluded.raw_name, clean_name = excluded.clean_name,
-            brand_group = excluded.brand_group, shop_category = excluded.shop_category,
-            attr_type = excluded.attr_type, attr_plan = excluded.attr_plan, attr_duration = excluded.attr_duration,
-            attr_warranty = excluded.attr_warranty, attr_sms = excluded.attr_sms, attr_region = excluded.attr_region,
-            price = excluded.price, stock_count = excluded.stock_count, stock_status = excluded.stock_status,
-            item_url = excluded.item_url, updated_at = excluded.updated_at`,
+          ON CONFLICT(id) DO UPDATE SET ${update}`,
         )
         .bind(...chunk.flatMap(offer => [
           offer.id,
@@ -599,7 +520,7 @@ export async function persistShopSnapshot(
       .prepare(
         `UPDATE shops SET
           shop_name = ?,
-          canonical_url = ?,
+          ${shop.canonical_url !== snapshot.canonicalUrl ? "canonical_url = ?," : ""}
           telegram = ?,
           ${shouldWriteDescription ? "description = ?," : ""}
           sync_state = 'ready',
@@ -614,14 +535,14 @@ export async function persistShopSnapshot(
           sales_visible = ?,
           deposit_visible = ?,
           deposit_money = ?,
-          product_count = ?,
+          ${shop.product_count !== normalizedOffers.length ? "product_count = ?," : ""}
           product_summary_json = ?,
           updated_at = ?
          WHERE id = ?`,
       )
       .bind(
         snapshot.shopName,
-        snapshot.canonicalUrl,
+        ...(shop.canonical_url !== snapshot.canonicalUrl ? [snapshot.canonicalUrl] : []),
         snapshot.telegram,
         ...(shouldWriteDescription ? [nextDescription] : []),
         newHash,
@@ -632,7 +553,7 @@ export async function persistShopSnapshot(
         snapshot.salesVisible ? 1 : 0,
         snapshot.depositVisible ? 1 : 0,
         snapshot.depositMoney,
-        normalizedOffers.length,
+        ...(shop.product_count !== normalizedOffers.length ? [normalizedOffers.length] : []),
         summaryJson,
         nowIso,
         shop.id,
@@ -664,14 +585,14 @@ export async function persistShopSnapshot(
       ),
   );
 
-  const snapshotWrites = await executeStatementChunks(db, batchStmts);
-  const observed = await observeZeroStock(db, zeroStockOfferIds, nowIso);
-  for (const key of observed.groups) affectedGroups.add(key);
-
-  const groupWrites = await rebuildProductGroups(db, [...affectedGroups], nowIso);
-
-  // 估算写入行数（含索引列维护）
-  const estimatedWrites = snapshotWrites + observed.writes + groupWrites;
+  const stockObservations = await prepareZeroStockObservations(db, zeroStockOfferIds, nowIso);
+  const canRemoveGroups = removed.length > 0 || changedOffers.some(offer => {
+    const previous = existing.get(offer.id);
+    return previous && previous.group_key !== offer.groupKey;
+  });
+  batchStmts.push(...prepareProductGroupWrites(db, affectedGroups, nowIso, canRemoveGroups));
+  batchStmts.push(...stockObservations);
+  const estimatedWrites = changedRows(await commitSnapshot(db, shop, batchStmts, nowIso));
 
   return {
     status: "updated",

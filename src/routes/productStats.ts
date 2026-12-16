@@ -163,11 +163,22 @@ export async function loadPublicStockWindow(
     "shop_count DESC, min_price ASC, group_key ASC";
   const ranking = previewRanking(recommendsShops, stock.indexed);
   const updated = sort === "updated-desc" ? ", p.updated_at" : "";
-  const unaffectedBonus = recommendsShops ? `, ${ranking.bonus} AS recommendation_bonus` : "";
+  const splitRanking = recommendsShops && stock.indexed && sort === "relevance";
+  const unaffectedBonus = recommendsShops ? `, ${splitRanking ? "0" : ranking.bonus} AS recommendation_bonus` : "";
   const affectedBonus = recommendsShops ? `, COALESCE(${ranking.live}, 0) AS recommendation_bonus` : "";
-  // Only the leading public window from the unchanged groups can rank in the final window.
+  const selectedAnd = selected ? `AND ${selected}` : "";
+  // With zero recommendation bonus, popularity is monotonic in shop_count.
+  // Read just the ordered public window; only the groups with a nonzero score need a rerank.
+  const unchangedOrder = splitRanking ? "shop_count DESC, min_price ASC, group_key ASC" : ordering;
+  const unscoredOnly = splitRanking ? "AND p.group_key NOT IN (SELECT scored_key FROM preview_scores)" : "";
+  const scored = splitRanking ? `
+          UNION ALL
+          SELECT p.group_key, p.shop_count, p.min_price, scores.score AS recommendation_bonus
+          FROM preview_scores scores CROSS JOIN product_groups p ON p.group_key = scores.scored_key
+          WHERE p.group_key NOT IN (SELECT group_key FROM affected_groups) ${selectedAnd}` : "";
+  // Only the leading public window from unscored unchanged groups can compete for a final slot.
   const row = await db.prepare(`${stockHomepageGroupsSql(stock, recommendsShops)},
-    scope AS MATERIALIZED (
+    scope AS NOT MATERIALIZED (
       SELECT brand_group, (${TYPE_SQL_EXPR}) AS normalized_type,
         (${PLAN_SQL_EXPR}) AS normalized_plan, attr_duration, offer_count,
         CASE WHEN min_price < 10 THEN 'under-10' WHEN min_price < 50 THEN '10-50'
@@ -179,10 +190,11 @@ export async function loadPublicStockWindow(
         SELECT group_key FROM (
           SELECT * FROM (
             SELECT p.group_key, p.shop_count, p.min_price${updated}${unaffectedBonus}
-            FROM product_groups p ${ranking.join} WHERE p.group_key NOT IN (SELECT group_key FROM affected_groups)
-            ${selected ? `AND ${selected}` : ""}
-            ORDER BY ${ordering} LIMIT ?
+            FROM product_groups p ${splitRanking ? "" : ranking.join} WHERE p.group_key NOT IN (SELECT group_key FROM affected_groups)
+            ${unscoredOnly} ${selectedAnd}
+            ORDER BY ${unchangedOrder} LIMIT ?
           )
+          ${scored}
           UNION ALL
           SELECT a.group_key, a.shop_count, a.min_price${updated}${affectedBonus}
           FROM available_groups a CROSS JOIN product_groups p ON p.group_key = a.group_key
@@ -190,7 +202,8 @@ export async function loadPublicStockWindow(
         ) ORDER BY ${ordering} LIMIT ?
       )) AS orderedKeys
     FROM scope`).bind(...stock.params, ...(recommendsShops ? [JSON.stringify(recommendedShops)] : []),
-      ...params, ...counters.map(counter => counter.value), ...params, PUBLIC_PRODUCT_RESULT_LIMIT, ...params, PUBLIC_PRODUCT_RESULT_LIMIT)
+      ...params, ...counters.map(counter => counter.value), ...params, PUBLIC_PRODUCT_RESULT_LIMIT,
+      ...(splitRanking ? params : []), ...params, PUBLIC_PRODUCT_RESULT_LIMIT)
     .first<Record<string, number | string>>();
   const readCounts = (dimension: number, includeZeros = false): Record<string, number> =>
     Object.fromEntries(dimensions[dimension][1].flatMap((value, index) => {

@@ -10,7 +10,7 @@ import { classifyIntent, describeFilters, exactBudget, hasForeignBudget, EMPTY_F
 import { matchKnowledge, QUICK_QUESTIONS, type KnowledgeSnippet } from "../ai/knowledge";
 import { callChatModel, readLlmConfig, streamChatModel, type LlmConfig, type LlmMessage } from "../ai/llm";
 import { normalizeProductQuery, type AppliedProductFilters } from "./search";
-import { handleGetShops } from "./api";
+import { readAiShopDirectory } from "./api";
 
 /** 单 IP 每日体验次数上限 */
 const DAILY_LIMIT = 30;
@@ -178,9 +178,9 @@ async function findDirectoryShops(env: Env,
   try {
     progress?.signal.throwIfAborted();
     progress?.phase("catalog");
-    const response = await handleGetShops(new URL(apiUrl, "https://parity.sirhao.top"), env, true);
-    if (!response.ok) throw new Error("directory query failed");
-    const data = await response.json<{ shops: { shopName: string }[]; total: number }>();
+    const data = await readAiShopDirectory(env.DB, {
+      system: matches[0]?.[0], brands: group === "all" ? [] : [group], publicCodesOnly,
+    });
     const candidates = data.shops.map(row => hideTelegramContacts(row.shopName))
       .filter(name => name && !hasTitleControlText(name));
     const reviewed = config ? await reviewDirectoryShops(env, config, question, candidates, data.total, publicCodesOnly, progress) : null;
