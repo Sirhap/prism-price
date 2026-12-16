@@ -12,7 +12,7 @@ const origin = "http://127.0.0.1:9195";
 const pub = resolve(__dirname, "../public");
 const root = resolve(pub, "..");
 const aiFiles = ["/ai-markdown.js", "/ai-stream.js", "/ai-assistant.js"];
-const petFiles = ["/kun-pet.js", "/kun-basketball.mjs", "/kun-pet.webp"];
+const petFiles = ["/kun-pet.js", "/kun-basketball.mjs", "/kun-pet-mobile.png"];
 const external = "xframe-work.sirhao.top";
 
 async function fixture(browser, { ref, width = 1280, petHidden = true, holding, fail } = {}) {
@@ -94,7 +94,7 @@ const gate = path => {
           console.log("Saved JS files, bytes, gzip:", previous.map((n,i) => n - cold[i]));
         } finally { await prior.context.close(); }
       }
-      for (const p of [...aiFiles, ...petFiles, "/phone.js", "/sponsor-crop.js", "/api/products", "/api/shops"]) {
+      for (const p of [...aiFiles, ...petFiles, "/kun-pet.webp", "/phone.js", "/sponsor-crop.js", "/api/products", "/api/shops"]) {
         assert.equal(count(f,p),0, p + " requested too early");
       }
       assert(!f.requests.some(url => url.hostname === external));
@@ -136,7 +136,8 @@ const gate = path => {
       await f.page.locator(".ph-menu").click();
       await f.page.locator('.ph-sheet [data-action=pet]').click();
       await f.page.locator("#kunPet").waitFor();
-      await f.page.waitForFunction(() => document.querySelector("#kun-art").hasAttribute("href"));
+      await f.page.locator("#kun-mobile-art").waitFor();
+      assert.equal(count(f, "/kun-pet.webp"), 0);
       for (const p of petFiles) assert.equal(count(f,p),1);
       assert.deepEqual(f.errors,[]);
       console.log("Desktop isolation, first AI click/input, cancellation, rotation, single-card update and explicit pet restore passed");

@@ -6,19 +6,22 @@ const { chromium, webkit } = require("playwright");
 
 const origin = "http://127.0.0.1:9107";
 const publicDir = resolve(__dirname, "../public");
-const files = ["/kun-pet.js", "/kun-basketball.mjs", "/kun-pet.webp"];
+const mobileArt = "/kun-pet-mobile.png";
+const desktopArt = "/kun-pet.webp";
+const files = ["/kun-pet.js", "/kun-basketball.mjs", mobileArt];
 const phoneKey = "ldxp_kun_phone_hidden";
 const desktopKey = "ldxp_kun_hidden";
 const wait = () => { let resolve; const promise = new Promise(fn => { resolve = fn; }); return { promise, resolve }; };
 
-async function fixture(browser, { photoGate, failPhoto = false, collapsed = false, width = 320, height = 568, mobile = true, csp = false } = {}) {
+async function fixture(browser, { photoGate, failPhoto = false, collapsed = false, width = 320, height = 568, mobile = true, csp = false, dark = false, reducedMotion = "reduce" } = {}) {
   const context = await browser.newContext({
-    viewport: { width, height }, isMobile: mobile, hasTouch: mobile, locale: "zh-CN", reducedMotion: "reduce",
+    viewport: { width, height }, isMobile: mobile, hasTouch: mobile, locale: "zh-CN", reducedMotion,
   });
-  await context.addInitScript(key => {
+  await context.addInitScript(({ key, dark }) => {
+    if (dark) localStorage.setItem("ldxp_theme", "dark");
     Object.defineProperty(navigator, "standalone", { value: true });
     if (key) localStorage.setItem(key, "1");
-  }, collapsed ? phoneKey : null);
+  }, { key: collapsed ? phoneKey : null, dark });
   const requests = [];
   await context.route("**/*", route => {
     const url = new URL(route.request().url());
@@ -27,7 +30,7 @@ async function fixture(browser, { photoGate, failPhoto = false, collapsed = fals
     if (url.origin !== origin) return route.abort();
     requests.push(url.pathname);
     if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { items: [], shops: [], ads: [], total: 0 } });
-    if (url.pathname === "/kun-pet.webp") {
+    if (url.pathname === mobileArt) {
       if (failPhoto) { failPhoto = false; return route.fulfill({ status: 503, body: "temporary failure" }); }
       if (photoGate) { const { started, release } = photoGate; started.resolve(); return release.promise.then(() => file(route, url)); }
     }
@@ -63,24 +66,56 @@ async function state(page) {
 }
 
 async function assertArtPainted(page) {
-  const shot = await page.locator("#kunPet .kun-play").screenshot();
-  const pixels = await page.evaluate(async src => {
-    const img = new Image();
-    img.src = src;
-    await img.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = img.width;
-    canvas.height = img.height;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, 0, 0);
-    const rgba = ctx.getImageData(0, 0, img.width, img.height).data;
-    let goldPixels = 0;
-    for (let i = 0; i < rgba.length; i += 4) {
-      if (rgba[i] > 200 && rgba[i+1] > 115 && rgba[i+2] < 125) goldPixels++;
+  const art = page.locator("#kun-mobile-art");
+  assert(await art.isVisible(), "mobile must use the standalone raster");
+  assert(!(await page.locator("#kunPet .kun-play svg").isVisible()), "mobile fell back to SVG");
+  const rect = await art.boundingBox();
+  assert(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= (await state(page)).viewport,
+    "sprite extends outside the viewport");
+  // Compare to the same navigation background with the pet art switched off.
+  // Require a colored head, packed body, and feet near the original silhouette limits.
+  const clip = { x: Math.ceil(rect.x), y: Math.ceil(rect.y), width: Math.floor(rect.width) - 1, height: Math.floor(rect.height) - 1 };
+  const shown = await page.screenshot({ clip, scale: "css" });
+  const bg = await page.screenshot({ clip, scale: "css", style: "#kunPet .kun-play { visibility: hidden !important }" });
+  const pixels = await page.evaluate(async ({ shown, bg }) => {
+    async function data(base64) {
+      const img = new Image();
+      img.src = "data:image/png;base64," + base64;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      return ctx.getImageData(0, 0, img.width, img.height);
     }
-    return goldPixels;
-  }, "data:image/png;base64," + shot.toString("base64"));
-  assert(pixels > 20, "character was displayed without its colored SVG layers");
+    const before = await data(bg);
+    const after = await data(shown);
+    const { width, height } = after;
+    const bands = [0, 0, 0, 0];
+    const rows = Array(height).fill(0);
+    const buckets = [0, 0, 0, 0];
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const at = (y * width + x) * 4;
+      const [r, g, b] = after.data.subarray(at, at + 3);
+      const diff = Math.max(...[r, g, b].map((n, i) => Math.abs(n - before.data[at+i])));
+      const band = Math.min(3, Math.floor(y / height * 4));
+      if (diff > 46) {
+        bands[band]++;
+        rows[y]++;
+        if (r > 180 && g > 90 && r - b > 70) buckets[band]++;
+      }
+    }
+    return {
+      coverage: bands.map(n => n / (width * height / 4)),
+      color: buckets.map(n => n / (width * height / 4)),
+      first: rows.findIndex(n => n >= 3) / height,
+      last: rows.findLastIndex(n => n >= 3) / height,
+    };
+  }, { shown: shown.toString("base64"), bg: bg.toString("base64") });
+  assert(pixels.first <= .10 && pixels.last >= .88, "clipped silhouette: " + JSON.stringify(pixels));
+  assert(pixels.coverage.every(n => n >= .20), "missing pet section: " + JSON.stringify(pixels));
+  assert(pixels.color[0] > .08 && pixels.color[1] > .12, "missing gold head/face: " + JSON.stringify(pixels));
 }
 
 async function assertSwipeFits(page, direction) {
@@ -101,10 +136,10 @@ async function openTools(page) { await page.goto(origin + "/?mode=tools", { wait
     ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || "msedge" });
   try {
     const photoGate = { started: wait(), release: wait() };
-    const first = await fixture(browser, { photoGate });
+    const first = await fixture(browser, { photoGate, dark: true });
     try {
       const { page } = first;
-      const artRequested = page.waitForRequest(request => new URL(request.url()).pathname === "/kun-pet.webp");
+      const artRequested = page.waitForRequest(request => new URL(request.url()).pathname === mobileArt);
       await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
       await page.locator(".ph-nav").waitFor();
       await artRequested;
@@ -126,6 +161,9 @@ async function openTools(page) { await page.goto(origin + "/?mode=tools", { wait
       await page.locator(".ph-menu").click();
       await page.locator('.ph-sheet [data-action="pet"]').click();
       await page.locator("#kunPet").waitFor();
+      // Artificially reproduce the missing raster parts while leaving the
+      // old SVG vector sliver/shadow available. The mobile pet is independent.
+      await page.addStyleTag({ content: '#kunPet use[href="#kun-art"] { display: none !important }' });
       await assertArtPainted(page);
       assert.equal((await state(page)).leftSlot, "62px");
       await assertSwipeFits(page, "down");
@@ -146,6 +184,7 @@ async function openTools(page) { await page.goto(origin + "/?mode=tools", { wait
       await page.locator("#kunPet").waitFor();
       await assertSwipeFits(page, "down");
       for (const url of files) assert.equal(first.requests.filter(p => p === url).length, 1, url);
+      assert(!first.requests.includes(desktopArt), "mobile should never request the SVG source image");
       assert.deepEqual(first.errors, []);
       console.log("Delayed art, mid-load hide/restoration, painted layers, left/right swipe, AI and orientation passed.");
     } finally { photoGate.release.resolve(); await first.context.close(); }
@@ -155,34 +194,37 @@ async function openTools(page) { await page.goto(origin + "/?mode=tools", { wait
       const { page } = hidden;
       await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
       await page.locator(".ph-menu").waitFor();
-      for (const url of files) assert(!hidden.requests.includes(url), url);
+      for (const url of [...files, desktopArt]) assert(!hidden.requests.includes(url), url);
       await page.locator(".ph-menu").click();
       const option = page.locator('.ph-sheet [data-action="pet"]');
       assert.equal(await option.getAttribute("aria-checked"), "false");
-      const failure = page.waitForResponse(response => new URL(response.url()).pathname === "/kun-pet.webp" && response.status() === 503);
+      const failure = page.waitForResponse(response => new URL(response.url()).pathname === mobileArt && response.status() === 503);
       await option.click();
       await failure;
-      await page.waitForFunction(() => window.prismPetLoaded && performance.getEntriesByName(location.origin + "/kun-pet.webp?v=1").length);
-      assert.equal(await page.locator("#kun-art").getAttribute("href"), null);
+      await page.waitForFunction(() => !document.querySelector("#kun-mobile-art").hasAttribute("src"));
       assert.equal(await page.locator("#kunPet").isVisible(), false);
       assert.equal((await state(page)).leftSlot, "0px");
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
       await page.locator("#kunPet").waitFor();
       await assertArtPainted(page);
-      assert.equal(hidden.requests.filter(p => p === "/kun-pet.webp").length, 2);
+      assert.equal(hidden.requests.filter(p => p === mobileArt).length, 2);
       assert.deepEqual(hidden.errors, []);
       console.log("Collapsed pet downloads nothing; failed art leaves no gap and reconnect restores it.");
     } finally { await hidden.context.close(); }
 
-    const restricted = await fixture(browser, { csp: true, width: 390, height: 844 });
+    const restricted = await fixture(browser, { csp: true, width: 390, height: 844, reducedMotion: "no-preference" });
     try {
       await openTools(restricted.page);
       await restricted.page.locator("#kunPet").waitFor();
       await assertArtPainted(restricted.page);
-      const src = await restricted.page.locator("#kun-art").getAttribute("href");
-      assert(src?.startsWith(origin + "/kun-pet.webp"), "same-origin fallback did not respect img-src");
+      const src = await restricted.page.locator("#kun-mobile-art").getAttribute("src");
+      assert(src?.startsWith(origin + mobileArt), "mobile image must be directly same-origin");
+      assert.equal(await restricted.page.locator("#kun-art").getAttribute("href"), null, "desktop-only SVG must not have loaded");
+      await restricted.page.locator("#kunPet .kun-play").click();
+      await restricted.page.waitForFunction(() => document.querySelector(".kun-mobile-ball").style.left);
+      assert(await restricted.page.locator("#kun-mobile-art").isVisible(), "whole figure must stay visible during animation");
       assert.deepEqual(restricted.errors, []);
-      console.log("Strict image CSP falls back to the same-origin artwork before showing the pet.");
+      console.log("Strict image CSP supports the direct mobile asset and basketball motion.");
     } finally { await restricted.context.close(); }
 
     const larger = await fixture(browser, { width: 820, height: 1180 });
@@ -198,6 +240,10 @@ async function openTools(page) { await page.goto(origin + "/?mode=tools", { wait
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.locator(".ph-nav").waitFor({ state: "detached" });
       await page.locator("#kunPet").waitFor({ state: "hidden" });
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent("kun-play", { detail: { secret: false } })));
+      await page.locator('#kunPet[data-renderer="desktop"] svg').waitFor();
+      assert(!(await page.locator("#kun-mobile-art").isVisible()), "desktop fallback must preserve original SVG");
+      assert(larger.requests.includes(desktopArt), "original desktop asset did not load");
       assert.deepEqual(larger.errors, []);
       console.log("Tablet/desktop and phone keep independent visibility preferences.");
     } finally { await larger.context.close(); }

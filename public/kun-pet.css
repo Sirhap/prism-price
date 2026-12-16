@@ -15,6 +15,7 @@
 
 .kun-play {
   display: block;
+  position: relative;
   width: 100%;
   height: 100%;
   padding: 0;
@@ -36,6 +37,56 @@
 }
 [data-theme="dark"] .kun-play svg {
   filter: drop-shadow(0 0 1.5px #fff9) drop-shadow(0 4px 6px #0007);
+}
+
+/* The mobile figure is one ordinary image. Keep it independent of the SVG
+   layers and avoid compositing filters on the fixed pet. */
+.kun-mobile-art, .kun-mobile-ball, .kun-mobile-heart { display: none; }
+.kun-pet[data-renderer="mobile"] .kun-play svg { display: none; }
+.kun-pet[data-renderer="mobile"] .kun-play { isolation: isolate; }
+.kun-pet[data-renderer="mobile"] .kun-mobile-art {
+  display: block;
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+  transform-origin: 50% 92%;
+}
+.kun-pet[data-renderer="mobile"] .kun-mobile-ball {
+  display: block;
+  position: absolute;
+  left: 26%;
+  top: 64.4%;
+  width: 37.5%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 1px solid #32170f;
+  border-radius: 50%;
+  background:
+    linear-gradient(30deg, #0000 47%, #542513 48%, #542513 54%, #0000 55%),
+    linear-gradient(111deg, #0000 47%, #542513 48%, #542513 54%, #0000 55%),
+    radial-gradient(circle at 33% 28%, #dd9561, #b05c39 70%);
+  pointer-events: none;
+}
+.kun-pet[data-renderer="mobile"][data-action="love"] .kun-mobile-heart {
+  display: block;
+  position: absolute;
+  z-index: 3;
+  inset: 5% 0 auto auto;
+  color: #ff677c;
+  text-shadow: 0 1px 2px #392534;
+  font-size: 18px;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kun-pet[data-renderer="mobile"][data-action="love"] .kun-mobile-art { animation: kun-mobile-hop .6s ease 3; }
+  .kun-pet[data-renderer="mobile"][data-action="dance"] .kun-mobile-art { animation: kun-mobile-dance .6s ease 4; }
+}
+@keyframes kun-mobile-hop { 50% { transform: translateY(-8%) rotate(4deg); } }
+@keyframes kun-mobile-dance {
+  25% { transform: translate(-4%, -5%) rotate(-8deg); }
+  75% { transform: translate(4%, -4%) rotate(7deg); }
 }
 
 .kun-hide {

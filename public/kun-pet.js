@@ -1,4 +1,4 @@
-import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mjs?v=3";
+import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./kun-basketball.mjs?v=3";
 
 /** 首页电子宠物。仅在本机记住收起偏好，彩蛋和拖动不发请求。 */
 (() => {
@@ -21,6 +21,25 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
   let lookTimer;
   let animation = 0;
   const rig = createBasketballRig(pet);
+  const mobileBall = play.querySelector(".kun-mobile-ball");
+  const mobileArt = play.querySelector(".kun-mobile-art");
+
+  function drawMobile(move, elapsed, direction) {
+    const { x, y, front, angle, squash } = ballAt(move, elapsed, direction);
+    const ballX = direction < 0 && move !== "shot" ? 504 - x : x;
+    mobileBall.style.left = (ballX - 80) / 320 * 100 + "%";
+    mobileBall.style.top = (y - 332) / 500 * 100 + "%";
+    mobileBall.style.zIndex = front ? "2" : "0";
+    mobileBall.style.transform = `translate(-50%, -50%) rotate(${angle}deg) scale(${1 + squash}, ${1 - squash})`;
+    const hop = move === "shot" ? jumpAt(elapsed).height : 0;
+    const sway = move === "shoulder" ? (x - 160) / 13 : (ballX - 252) / 62;
+    mobileArt.style.transform = `translate(${sway}%, ${-hop / 5}%) rotate(${sway * 1.25}deg)`;
+  }
+
+  function resetMobile() {
+    mobileBall.removeAttribute("style");
+    mobileArt.removeAttribute("style");
+  }
   const actions = [
     ["shoulder", "铁山靠！", "Shoulder pop!"],
     ["shot", "看我跳投！", "Jump shot!"],
@@ -72,6 +91,7 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
     clearTimeout(lookTimer);
     cancelAnimationFrame(animation);
     rig.reset();
+    resetMobile();
     delete pet.dataset.action;
     delete pet.dataset.auto;
     speech.textContent = "";
@@ -102,11 +122,12 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
       timer = setTimeout(rest, 2500);
       return;
     }
+    const draw = pet.dataset.renderer === "mobile" ? drawMobile : rig.draw;
     const start = performance.now();
     function tick(now) {
       const elapsed = now - start;
       if (elapsed >= length) return rest();
-      rig.draw(action, elapsed, onRight ? -1 : 1);
+      draw(action, elapsed, onRight ? -1 : 1);
       animation = requestAnimationFrame(tick);
     }
     animation = requestAnimationFrame(tick);
@@ -120,10 +141,14 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
       stop();
       return;
     }
-    if (pet.hidden) {
-      const ready = await window.PrismHome.installPetArt();
+    const compact = mobile.matches;
+    const renderer = compact ? "mobile" : "desktop";
+    if (pet.hidden || pet.dataset.renderer !== renderer) {
+      pet.hidden = true;
+      const ready = await window.PrismHome.installPetArt(compact);
       // Closing or rotating during a slow download supersedes this update.
       if (!ready || request !== visibilityRequest || !window.PrismHome.petWanted()) return;
+      pet.dataset.renderer = renderer;
       pet.hidden = false;
     }
     if (action) perform(action);
@@ -228,7 +253,7 @@ import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mj
     gaze.setAttribute("visibility", "hidden");
   }
   window.addEventListener("pointermove", (event) => {
-    if (event.pointerType !== "mouse" || frame || drag || pet.hidden || pet.dataset.hoops || reducedMotion.matches) return;
+    if (pet.dataset.renderer !== "desktop" || event.pointerType !== "mouse" || frame || drag || pet.hidden || pet.dataset.hoops || reducedMotion.matches) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       if (drag || pet.hidden || pet.dataset.hoops || reducedMotion.matches) return;

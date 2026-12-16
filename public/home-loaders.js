@@ -128,6 +128,7 @@
   /* A hidden pet needs neither its code nor its large picture on startup. */
   const pet = document.querySelector("#kunPet");
   const petImage = document.querySelector("#kun-art");
+  const petMobileImage = document.querySelector("#kun-mobile-art");
   const overrides = new Map();
   const petKey = () => layout.matches ? "ldxp_kun_phone_hidden" : "ldxp_kun_hidden";
   function petWanted() {
@@ -143,8 +144,8 @@
       else localStorage.setItem(key, "1");
     } catch { /* Keep the in-page preference. */ }
   }
-  let petBoot, petAction, petArt;
-  let petArtAttempts = 0;
+  let petBoot, petAction, petArt, petMobileArt;
+  let petArtAttempts = 0, petMobileAttempts = 0;
   function loadPet() {
     if (!petWanted() || petBoot || window.prismPetLoaded) return;
     petBoot = loadAsset("pet").then(() => {
@@ -173,7 +174,28 @@
       petImage.setAttribute("href", source);
     });
   }
-  function installPetArt() {
+  function loadMobileArt() {
+    if (petMobileArt) return petMobileArt;
+    const url = new URL(assets.petMobileImage, location.origin);
+    if (petMobileAttempts) url.searchParams.set("retry", String(petMobileAttempts));
+    petMobileAttempts += 1;
+    // Mobile uses a single pre-cut image, not SVG references, masks or object URLs.
+    petMobileArt = new Promise((resolve, reject) => {
+      petMobileImage.onload = () => resolve(true);
+      petMobileImage.onerror = reject;
+      petMobileImage.src = url.href;
+    }).catch(() => {
+      petMobileImage.removeAttribute("src");
+      petMobileArt = undefined;
+      return false;
+    }).finally(() => {
+      petMobileImage.onload = null;
+      petMobileImage.onerror = null;
+    });
+    return petMobileArt;
+  }
+  function installPetArt(compact) {
+    if (compact) return loadMobileArt();
     if (petArt) return petArt;
     const url = new URL(assets.petImage, location.origin);
     if (petArtAttempts) url.searchParams.set("retry", String(petArtAttempts));
