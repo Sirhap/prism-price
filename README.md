@@ -1,29 +1,37 @@
-# PRISM Parity (棱镜比价)
+# PRISM Parity (棱镜比价): AI subscription price comparison
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Live Site](https://parity.sirhao.top) · [LLMs Index](https://parity.sirhao.top/llms.txt) · [Catalog](https://parity.sirhao.top/catalog/)
+[Compare prices](https://parity.sirhao.top/) · [简体中文](README.zh-CN.md) · [Quick start](#quick-start-local-development) · [Self-hosting](deploy/huoshan/README.md) · [Public API](#public-api)
 
-> **PRISM Parity (棱镜比价)** is an open-source multi-store price comparison engine and store directory for **AI subscriptions, developer tools, API relays, and digital goods**. It aggregates public storefront snapshots across card-store platforms (such as LDXP / 联动小铺, Yunmao / 云猫寄售, 16688, Dujiaoka / 独角数卡, and ACG-Faka / 二次元发卡), normalizes product specifications into unified comparison groups (`ChatGPT`, `Codex`, `Claude`, `Gemini`, `Cursor`, `Grok`, `DeepSeek`, API relays, and more), and helps users discover verified store integration codes.
->
-> **Information Boundary:** PRISM Parity is a read-only price intelligence and navigation directory. It does **not** process payments, hold funds, or act as a broker; always verify live pricing, stock, and warranty terms on the source store before ordering.
+**PRISM Parity** is an open-source price comparison engine and store directory for AI subscriptions, developer tools and digital goods. It groups public listings by plan, duration and delivery method so you can compare prices and stock across stores without mixing, for example, a monthly subscription with an API credit pack.
+
+**棱镜比价**提供 AI 订阅比价、数字商品检索和卡网店铺导航。可按套餐比较多店报价、筛选有货商品，或查询店铺公开的对接码。[查看中文使用与部署说明](README.zh-CN.md)
+
+## Compare plans and find stores
+
+- **Compare subscriptions.** Start with [ChatGPT](https://parity.sirhao.top/catalog/brands/ChatGPT/), [Claude](https://parity.sirhao.top/catalog/brands/Claude/), [Gemini](https://parity.sirhao.top/catalog/brands/Gemini/) or [Codex](https://parity.sirhao.top/catalog/brands/Codex/). Open a product group to compare offers for the same plan.
+- **Find a supplier.** Browse the [store directory](https://parity.sirhao.top/catalog/shops/) or look up [public integration codes](https://parity.sirhao.top/catalog/integration-codes/). A listing is not an endorsement.
+- **Run your own instance.** Use TypeScript with Cloudflare Workers and D1, or [self-host with SQLite and workerd](deploy/huoshan/README.md). To connect a third-party storefront, see the [structured feed guide](docs/structured-feeds.md) for the required `bigejia.v1` checks.
+
+Prices and availability reflect public snapshots. Check the source store for current stock, terms and warranty. PRISM does not sell products, process payments or hold funds.
 
 ---
 
-## Live Production & Machine-Readable Endpoints
+## Live site and machine-readable resources
 
 | Resource | URL | Purpose |
 | :--- | :--- | :--- |
-| **Live App (zh/en)** | [`https://parity.sirhao.top/`](https://parity.sirhao.top/) | Interactive price comparison workbench, IP-aware `zh`/`en` i18n, mobile-first layout |
+| **Live App (zh/en)** | [`https://parity.sirhao.top/`](https://parity.sirhao.top/) | Search prices and stores in English or Chinese on desktop and mobile |
 | **Knowledge Hub** | [`https://parity.sirhao.top/about/`](https://parity.sirhao.top/about/) | Platform overview, brand entries, integration code usage, and FAQs |
 | **AI Pricing Guide** | [`https://parity.sirhao.top/guide/ai-pricing/`](https://parity.sirhao.top/guide/ai-pricing/) | Multi-store comparison guide for ChatGPT, Codex, Claude & Gemini |
 | **Integration Codes** | [`https://parity.sirhao.top/catalog/integration-codes/`](https://parity.sirhao.top/catalog/integration-codes/) | Directory of stores with publicly disclosed supplier/distribution integration codes |
-| **Static Catalogs** | [`https://parity.sirhao.top/catalog/`](https://parity.sirhao.top/catalog/) | Crawl-friendly HTML directories for brands, product groups, and stores |
-| **LLMs Core Index** | [`https://parity.sirhao.top/llms.txt`](https://parity.sirhao.top/llms.txt) | Concise Markdown map for AI search engines and LLM agents (zero-DB cost) |
+| **HTML catalogs** | [`https://parity.sirhao.top/catalog/`](https://parity.sirhao.top/catalog/) | Crawl-friendly HTML directories for brands, product groups, and stores |
+| **LLMs Core Index** | [`https://parity.sirhao.top/llms.txt`](https://parity.sirhao.top/llms.txt) | Concise Markdown guide to public routes and catalog pages |
 | **LLMs Full Snapshot** | [`https://parity.sirhao.top/llms-full.txt`](https://parity.sirhao.top/llms-full.txt) | Extended Markdown index with sanitized live pricing & store snapshots |
 | **XML Sitemaps** | [`https://parity.sirhao.top/sitemap.xml`](https://parity.sirhao.top/sitemap.xml) | Sharded sitemaps (`sitemap-shops.xml`, `sitemap-products.xml`) |
 
 ---
 
-## Screenshots (Live Production UI)
+## Screenshots
 
 | Bilingual Search Workbench (English) | Multi-Store Price Comparison (ChatGPT) |
 | :---: | :---: |
@@ -85,7 +93,7 @@ flowchart LR
 
 ---
 
-## Install as a web app
+## Install as a progressive web app (PWA)
 
 - **iPhone and iPad:** Open PRISM in Safari, tap Share, then **Add to Home Screen**. If the system offers **Open as Web App**, keep it on. [Apple's instructions](https://support.apple.com/guide/iphone/iphea86e5236/ios)
 - **Android:** Use the site's install button if the browser offers a native prompt. Otherwise open Chrome or Edge's menu and look for **Install app** or **Add to Home screen**. An in-app browser may require opening the same page in your system browser first.
@@ -119,9 +127,11 @@ npm run test:node    # Node checks for public assets and admin UI
 npm run typecheck    # TypeScript strict check (tsc --noEmit)
 ```
 
+For offline navigation checks, run `npm run test:browser:navigation` after `npm ci`. It uses local Microsoft Edge by default; `BROWSER_CHANNEL=chrome npm run test:browser:navigation` uses a local Google Chrome installation.
+
 ---
 
-## Public Read & Search Endpoints
+## Public API
 
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
@@ -133,10 +143,10 @@ npm run typecheck    # TypeScript strict check (tsc --noEmit)
 | `/llms.txt` & `/llms-full.txt` | `GET` | Machine-readable Markdown summaries for AI search engines and agents |
 | `/sitemap.xml` | `GET` | Dynamic XML sitemap index referencing sharded product and store sitemaps |
 
-> **URL Filter Shortcuts on Live Site**:
-> - By brand: `https://parity.sirhao.top/?group=ChatGPT`, `/?group=Codex`, `/?group=Claude`, `/?group=Gemini`
-> - Stores with integration codes: `https://parity.sirhao.top/?mode=shop&hasIntegrationCode=1`
-> - LDXP stores only: `https://parity.sirhao.top/?mode=shop&systemType=ldxp`
+> **Try these filters on the live site**:
+> - [Compare ChatGPT offers](https://parity.sirhao.top/?group=ChatGPT)
+> - [Stores with public integration codes](https://parity.sirhao.top/?mode=shop&hasIntegrationCode=1)
+> - [LDXP stores only](https://parity.sirhao.top/?mode=shop&systemType=ldxp)
 
 ---
 

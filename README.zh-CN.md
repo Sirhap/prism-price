@@ -1,10 +1,16 @@
-# 棱镜比价 · PRISM Parity
+# 棱镜比价（PRISM Parity）：AI 订阅与数字商品比价
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [线上站点](https://parity.sirhao.top) · [LLMs 知识索引](https://parity.sirhao.top/llms.txt) · [静态目录](https://parity.sirhao.top/catalog/)
+[在线比价](https://parity.sirhao.top/) · [English](README.md) · [本地运行与测试](#本地运行与测试) · [自托管部署](deploy/huoshan/README.md) · [公开接口](#常用公开接口与直达筛选参数)
 
-> **棱镜比价（PRISM Parity）** 是一个面向 **AI 订阅、编程工具、API 中转与数字商品** 的开源多店比价与卡网店铺收录导航引擎。项目基于 TypeScript、Cloudflare Workers、Static Assets 与 D1 构建，同时支持通过 [`deploy/huoshan/`](deploy/huoshan/README.md) 在自托管服务器以 Miniflare / `workerd` 运行。
->
-> **服务边界声明**：网站仅做公开店铺信息收录与参考价格检索，不参与任何交易、代购或资金结算；实时价格、库存与售后条款请以源站店铺页面为准。
+**棱镜比价**是开源的 AI 订阅比价工具和卡网店铺目录。它按套餐档位、时长和交付方式整理各家店铺的公开报价，方便比较同款商品的价格和库存。例如，找月付订阅时，可以把月卡和 API 充值额度区分开。
+
+## 比套餐、查店铺、接入报价
+
+- **比较同款报价**：进入 [ChatGPT](https://parity.sirhao.top/catalog/brands/ChatGPT/)、[Claude](https://parity.sirhao.top/catalog/brands/Claude/)、[Gemini](https://parity.sirhao.top/catalog/brands/Gemini/) 或 [Codex](https://parity.sirhao.top/catalog/brands/Codex/) 目录，选定套餐后对比不同店铺的报价。
+- **查找店铺**：浏览[收录店铺](https://parity.sirhao.top/catalog/shops/)，或在[店铺对接码目录](https://parity.sirhao.top/catalog/integration-codes/)查找商家公开的分销码。收录不代表平台背书。
+- **自己部署**：项目使用 TypeScript，可部署到 Cloudflare Workers + D1，也可用 [SQLite 和 workerd 自托管](deploy/huoshan/README.md)。第三方自建站接入前，请查看[结构化报价源说明](docs/structured-feeds.md)中的 `bigejia.v1` 校验要求。
+
+报价来自公开店铺的同步快照，实际价格、库存和售后条款请在原店核实。本站不销售商品、不代购，也不经手货款。
 
 ---
 
@@ -17,8 +23,8 @@
 | **AI 订阅比价指南** | [`https://parity.sirhao.top/guide/ai-pricing/`](https://parity.sirhao.top/guide/ai-pricing/) | ChatGPT、Codex、Claude、Gemini 等成品号/代充/中转对比参考 |
 | **店铺对接码专题** | [`https://parity.sirhao.top/catalog/integration-codes/`](https://parity.sirhao.top/catalog/integration-codes/) | 汇总已识别公开对接码（分销码）的卡网店铺并支持一键复制 |
 | **开店三步图解** | [`https://parity.sirhao.top/open-store-guide/`](https://parity.sirhao.top/open-store-guide/) | 联动小铺注册开店、复制对接码到关联货源的图文指引 |
-| **静态目录索引** | [`https://parity.sirhao.top/catalog/`](https://parity.sirhao.top/catalog/) | 面向搜索引擎与静态抓取的品牌、商品组与店铺全量目录 |
-| **LLMs 核心索引** | [`https://parity.sirhao.top/llms.txt`](https://parity.sirhao.top/llms.txt) | 零 D1 读取开销的大模型 / AI 搜索标准 Markdown 索引 |
+| **商品与店铺目录** | [`https://parity.sirhao.top/catalog/`](https://parity.sirhao.top/catalog/) | 可直接浏览的品牌、商品组与店铺 HTML 目录 |
+| **LLMs 核心索引** | [`https://parity.sirhao.top/llms.txt`](https://parity.sirhao.top/llms.txt) | 用 Markdown 介绍公开页面与目录入口 |
 | **LLMs 扩展快照** | [`https://parity.sirhao.top/llms-full.txt`](https://parity.sirhao.top/llms-full.txt) | 包含脱敏实时统计、热门品牌报价与精选对接码店铺快照 |
 | **XML Sitemap** | [`https://parity.sirhao.top/sitemap.xml`](https://parity.sirhao.top/sitemap.xml) | 分片站点地图（`sitemap-shops.xml`、`sitemap-products.xml`） |
 
@@ -81,7 +87,7 @@ flowchart LR
 
 ---
 
-## 安装到手机桌面或电脑
+## 安装到手机桌面或电脑（PWA）
 
 - **iPhone / iPad：** 用 Safari 打开棱镜比价，点「分享」→「添加到主屏幕」；如出现「作为网页 App 打开」，保持开启。[Apple 操作说明](https://support.apple.com/zh-cn/guide/iphone/iphea86e5236/ios)
 - **Android：** 若页面出现浏览器原生安装按钮，可直接点；否则在 Chrome 或 Edge 菜单里找「安装应用」或「添加到主屏幕」。如果在应用内置浏览器中看不到入口，先用系统浏览器打开同一页。
@@ -115,6 +121,8 @@ npm run test:node    # 前端资源与管理后台的 Node 校验脚本
 npm run typecheck    # TypeScript 类型检查
 ```
 
+执行 `npm ci` 后，可用 `npm run test:browser:navigation` 离线验证前后台导航。默认使用本机 Microsoft Edge；执行 `BROWSER_CHANNEL=chrome npm run test:browser:navigation` 可使用本机 Google Chrome。
+
 ---
 
 ## 常用公开接口与直达筛选参数
@@ -125,9 +133,9 @@ npm run typecheck    # TypeScript 类型检查
   - `GET /api/shops/:id` 返回单店脱敏档案。完整报价清单 `GET /api/shops/:id/products` 需通过 Bearer 同步密钥鉴权。
   - `GET /api/locale`：返回当前识别的站点语言（`zh` / `en`）
 - **常用前台检索直达链接**：
-  - 按品牌比价：`https://parity.sirhao.top/?group=ChatGPT`、`/?group=Codex`、`/?group=Claude`、`/?group=Gemini`
-  - 筛选含对接码店铺：`https://parity.sirhao.top/?mode=shop&hasIntegrationCode=1`
-  - 仅看联动小铺店铺：`https://parity.sirhao.top/?mode=shop&systemType=ldxp`
+  - [比较 ChatGPT 报价](https://parity.sirhao.top/?group=ChatGPT)
+  - [筛选有公开对接码的店铺](https://parity.sirhao.top/?mode=shop&hasIntegrationCode=1)
+  - [仅看联动小铺店铺](https://parity.sirhao.top/?mode=shop&systemType=ldxp)
 
 ---
 
