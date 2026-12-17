@@ -54,7 +54,19 @@ bash deploy/huoshan/deploy.sh --ref HEAD --apply --expect <当前版本目录名
 
 脚本通过 `huoshan-server` 上传并验证发布包，在服务器上锁定发布、核对上一版本、以只读方式执行 SQLite `PRAGMA quick_check(1)`，再切换 `current` 并重启服务。它会验证源站和正式域名的首页、后台静态资源与公共 API。验证失败时自动切回上一应用版本，数据库内容保持不变。
 
-数据库迁移、运行依赖升级及系统配置变更单独执行。同步时间功能需要先备份生产 SQLite，再在事务中应用 `0023_offer_sync_timestamps.sql`。旧报价在下一次成功观察后开始显示同步时间。常规发布复用上一版本的运行依赖，并校验依赖清单一致。清理历史版本时，保留 `current`、回退版本及仍被引用的 `node_modules` 所在目录。
+数据库迁移、运行依赖升级及系统配置变更单独执行。同步时间功能需要先备份生产 SQLite，再在事务中应用 `0023_offer_sync_timestamps.sql`。旧报价在下一次成功观察后开始显示同步时间。常规发布复用上一版本的运行依赖，并校验依赖清单一致。共享的 `node_modules` 应放在版本目录外，例如 `/opt/ldxp-cf-demo/shared/node_modules`，各版本通过绝对路径符号链接引用它。
+
+### 自动清理历史发布
+
+只有源站和正式域名都验证通过后，脚本才会清理旧版本。上传、切换和清理共用发布锁。服务器在 `/opt/ldxp-cf-demo/.successful-releases` 中按最近上线顺序记录 3 个版本，包含当前版本和切换前的版本。失败的发布不占回滚名额。首次启用时如果记录不足 3 个，会等后续成功发布补齐记录再清理。
+
+清理范围为 `releases/` 下带有效提交标识的旧版应用目录，以及 `backups/<版本名>/` 中的发布包与验证文件。脚本保留独立的迁移资料、未知文件和存放实际运行依赖的目录。清理失败会输出警告，已验证的新版继续运行。运维人员可在服务器上运行下列命令预览清理范围，两个参数分别为当前和上一版本的目录名。
+
+```sh
+python3 /opt/ldxp-cf-demo/current/deploy/huoshan/prune_releases.py <当前版本> <上一版本>
+```
+
+### 数据库迁移与维护
 
 切换内存缓存后，用正式域名重复请求同一分页商品或店铺查询，确认 HTTP 200 和第二次请求的 `X-Prism-Cache: HIT`，再检查磁盘可用空间和 `/var/lib/ldxp-cf-demo/cache` 的增长情况。清理旧缓存前确认当前 release 已停用磁盘 Cache API。回滚旧版时 Miniflare 可以重建 Cache API 数据。店铺和报价由 D1 SQLite 读取。
 

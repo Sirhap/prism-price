@@ -14,7 +14,10 @@ cd "$base/backups/$name"
 export LC_ALL=C
 umask 077
 
-exec 9>"$base/.stock-release.lock"
+# The uploader locks before creating the bundle so pruning cannot race an upload.
+if [[ ! /proc/self/fd/9 -ef "$base/.stock-release.lock" ]]; then
+  exec 9>"$base/.stock-release.lock"
+fi
 flock -n 9
 if [[ "$(readlink -f "$base/current")" != "$previous" ]]; then
   echo "Current release changed. Expected $previous." >&2
@@ -137,3 +140,7 @@ for endpoint in http://127.0.0.1:8787 https://parity.sirhao.top; do
 done
 trap - EXIT INT TERM HUP
 printf 'ACTIVE %s\n' "$(readlink -f "$base/current")"
+# Cleanup is post-commit maintenance. Never roll back a healthy service if it fails.
+if ! python3 -B "$release/deploy/huoshan/prune_releases.py" "$name" "$predecessor" --apply; then
+  echo 'WARNING: release is live, but old releases could not be fully pruned.' >&2
+fi

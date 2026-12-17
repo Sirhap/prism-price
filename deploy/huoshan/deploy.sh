@@ -42,6 +42,7 @@ git archive "$commit" src public migrations deploy/huoshan package.json |
     --platform=neutral --target=es2022 --outfile=deploy/huoshan/worker.mjs
   node --check deploy/huoshan/worker.mjs
   bash -n deploy/huoshan/activate-release.sh
+  python3 -B deploy/huoshan/prune_releases.py --help >/dev/null
   for extension in js css; do
     hash="$(shasum -a 256 "public/admin/admin.$extension")"
     asset="admin.${hash:0:12}.$extension"
@@ -62,6 +63,8 @@ fi
 ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 huoshan-server \
   "set -e
     umask 077
+    exec 9>/opt/ldxp-cf-demo/.stock-release.lock
+    flock -n 9
     cd /opt/ldxp-cf-demo/backups
     mkdir $name
     cd $name
