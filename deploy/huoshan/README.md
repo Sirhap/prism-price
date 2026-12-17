@@ -16,9 +16,9 @@ Miniflare 是 Cloudflare 的开发/测试工具，本部署是自托管兼容方
 - `ldxp-cf-demo.service`：开机启动，异常自动重启，以独立 `ldxp` 用户运行。
 - `ldxp-sync.timer`：默认停用，不自动采集商品和店铺。运行层 `AUTO_SYNC_ENABLED=false` 再作一层保护。
 - `POST /api/ingest` 保留管理员 Bearer 密钥推送接口；采集与推送不在本仓库，统一由 [ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit) 在采集机上执行，自动采集关闭不影响接收推送。
-- `ldxp-backup.timer`：每日北京时间 03:00 在线备份，保留最近 14 份。
+- 数据库不会定时备份，常规发布也不会创建数据库快照。
 
-原始 D1 导出与源码压缩包在服务器 `/opt/ldxp-cf-demo/backups`，首次导入后另做在线 SQLite 备份。
+发布包与验证文件仍使用 `/opt/ldxp-cf-demo/backups/<版本名>/` 目录。
 Cloudflare Worker 和数据库保留；正式域名已脱离旧 Worker，服务由火山服务器提供。两端数据库从迁移快照后独立写入，不自动双向同步。
 
 ## 维护
@@ -27,7 +27,14 @@ Cloudflare Worker 和数据库保留；正式域名已脱离旧 Worker，服务�
 systemctl status ldxp-cf-demo
 journalctl -u ldxp-cf-demo -n 80
 systemctl list-timers 'ldxp-*'
-systemctl start ldxp-backup.service
+```
+
+旧安装升级时，如果曾安装每日备份任务，请在切换版本前运行一次以下命令，移除旧版 systemd 单元。
+
+```sh
+systemctl disable --now ldxp-backup.timer
+rm -f /etc/systemd/system/ldxp-backup.timer /etc/systemd/system/ldxp-backup.service
+systemctl daemon-reload
 ```
 
 ## 发布
@@ -45,7 +52,7 @@ ssh huoshan-server 'readlink -f /opt/ldxp-cf-demo/current'
 bash deploy/huoshan/deploy.sh --ref HEAD --apply --expect <当前版本目录名>
 ```
 
-脚本通过 `huoshan-server` 上传并验证发布包，在服务器上锁定发布、核对上一版本、备份并校验 SQLite，再切换 `current` 并重启服务。它会验证源站和正式域名的首页、后台静态资源与公共 API。验证失败时自动切回上一应用版本。数据库备份保存于 `/opt/ldxp-cf-demo/backups/<新版本>/pre-deploy.sqlite`。
+脚本通过 `huoshan-server` 上传并验证发布包，在服务器上锁定发布、核对上一版本、以只读方式执行 SQLite `PRAGMA quick_check(1)`，再切换 `current` 并重启服务。它会验证源站和正式域名的首页、后台静态资源与公共 API。验证失败时自动切回上一应用版本，数据库内容保持不变。
 
 数据库迁移、运行依赖升级及系统配置变更单独执行。同步时间功能需要先备份生产 SQLite，再在事务中应用 `0023_offer_sync_timestamps.sql`。旧报价在下一次成功观察后开始显示同步时间。常规发布复用上一版本的运行依赖，并校验依赖清单一致。清理历史版本时，保留 `current`、回退版本及仍被引用的 `node_modules` 所在目录。
 
@@ -71,12 +78,9 @@ bash deploy/huoshan/deploy.sh --ref HEAD --apply --expect <当前版本目录名
 
 ## 回滚
 
-本次是首次安装。若需撤销，停用 `ldxp-sync.timer`、`ldxp-backup.timer`
-及 `ldxp-cf-demo.service` 即可；原 Cloudflare 网站继续运行，服务器数据和备份保留。
-后续代码发布回滚可将 `current` 指回上一个 release 后重启服务。
-数据库恢复前先停采集 timer、停止应用并备份当前数据库；不要直接覆盖运行中的 SQLite 文件。
+代码回滚时将 `current` 指回上一个 release 后重启服务。切回旧版应用不会恢复历史数据。若需从另存的快照恢复数据库，先停采集 timer 和应用，避免覆盖运行中的 SQLite 文件。
 
-当前维护策略：自动采集和自动推送定时任务均禁用，备份 timer 保持启用。页面不展示后台同步异常或原始 HTML 错误，记录仍保留在数据库及日志中。后续如要启用自动采集，应由维护人员显式修改 AUTO_SYNC_ENABLED 并确认对应 timer，而不是为排查页面问题自动运行全量采集。
+当前维护策略：自动采集和自动推送定时任务均禁用。页面不展示后台同步异常或原始 HTML 错误，记录仍保留在数据库及日志中。后续如要启用自动采集，应由维护人员显式修改 AUTO_SYNC_ENABLED 并确认对应 timer，而不是为排查页面问题自动运行全量采集。
 
 ## 库存查询性能验证
 

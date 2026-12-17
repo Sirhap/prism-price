@@ -46,7 +46,7 @@
 - **公开店铺收录与对接码自动识别**：自动识别店铺系统（联动小铺 `ldxp`、云猫寄售 `catfk`、16688 交易平台 `16688`、独角数卡 `dujiaoka`、二次元发卡 `acg-faka`），并在保护隐私前提下提取规范标注的店铺对接码（分销码）。
 - **中英文双语国际化（`zh` / `en`）与手机端响应式适配**：服务端依据 `?lang=`、`Cookie`、`CF-IPCountry` 与 `Accept-Language` 自动切换中英文界面与页面元数据（[`src/i18n/locale.ts`](src/i18n/locale.ts)、[`public/i18n.js`](public/i18n.js)），并对 `375px` 移动端做了双行顶栏、紧凑指标卡与卡片流适配。
 - **原生 SEO 与 GEO（生成式引擎优化）能力**：内置 `Schema.org` 结构化数据（`Offer`、`AggregateOffer`、`HowTo`、`FAQPage`、`BreadcrumbList`）、动态分片 Sitemap、`/llms.txt`、`/llms-full.txt` 与隐私脱敏过滤（自动隐藏 Telegram 等私人联系方式）。
-- **双运行时部署架构**：原生支持 **Cloudflare Workers + D1**，亦可在独立 Linux 服务器使用 [`deploy/huoshan/`](deploy/huoshan/README.md) 中的固定版 Miniflare / `workerd` + 本地持久化 SQLite + systemd + 在线备份运行。自动采集默认关闭（`AUTO_SYNC_ENABLED=false`），支持管理员通过鉴权接口推送店铺快照。
+- **双运行时部署架构**：原生支持 **Cloudflare Workers + D1**，亦可在独立 Linux 服务器使用 [`deploy/huoshan/`](deploy/huoshan/README.md) 中的固定版 Miniflare / `workerd` + 本地持久化 SQLite + systemd 运行。自动采集默认关闭（`AUTO_SYNC_ENABLED=false`），支持管理员通过鉴权接口推送店铺快照。
 
 ---
 
@@ -145,7 +145,7 @@ npm run typecheck    # TypeScript 类型检查
 - [`public/`](public/)：前端页面（`index.html`、`app.js`、`i18n.js`、`styles.css`）、`/about/`、`/guide/*`、`/open-store-guide/` 与 `robots.txt`
 - [`migrations/`](migrations/)：D1 / SQLite 数据库迁移脚本
 - [`tests/`](tests/)：Vitest Workers 单元测试与 Node 集成检查脚本
-- [`deploy/huoshan/`](deploy/huoshan/README.md)：火山服务器自托管 Miniflare/`workerd`、systemd 服务与在线备份脚本
+- [`deploy/huoshan/`](deploy/huoshan/README.md)：火山服务器自托管 Miniflare/`workerd`、systemd 服务与发布脚本
 - [`src/shared/`](src/shared/)：接收推送需要的运行时辅助（16688 平台键、LDXP 报价版本、快照上限）
 - **同步工具**：采集与增量推送统一在 [github.com/Sirhap/ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit) 维护；本仓库只通过 `POST /api/ingest` 接收推送
 - [`BRAND-RULES.md`](BRAND-RULES.md)：商品分类规则与维护说明

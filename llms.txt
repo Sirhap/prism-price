@@ -16,7 +16,7 @@
 - [README (简体中文)](README.zh-CN.md): Full Chinese guide for 棱镜比价 (AI 订阅与卡网多店比价)
 - [Brand Classification Rules](BRAND-RULES.md): Regex specification and editing workflow for `src/config/brand-rules.json`
 - [Integration Code Rules](INTEGRATION-CODES.md): Rules for extracting and displaying store distribution/supplier codes
-- [Self-Hosted Deployment Guide](deploy/huoshan/README.md): Miniflare/workerd systemd setup, online backups, and Nginx reverse proxy
+- [Self-Hosted Deployment Guide](deploy/huoshan/README.md): Miniflare/workerd systemd setup, release verification, and Nginx reverse proxy
 - [Security & Privacy Policy](SECURITY.md): Secret isolation and PII/Telegram redaction rules
 - [Contributing Guide](CONTRIBUTING.md): Development checks and pull request requirements
 

@@ -22,7 +22,7 @@ if [[ "$(readlink -f "$base/current")" != "$previous" ]]; then
 fi
 
 mkdir -m 0755 "$release"
-# Keep the release readable by the service user and keep backup files private.
+# Keep the release readable by the service user and keep the uploaded release bundle private.
 (umask 022; tar --no-same-owner --no-same-permissions --no-overwrite-dir -xzf release.tar.gz -C "$release")
 for file in package.json package-lock.json; do
   if ! cmp -s "$previous/deploy/huoshan/$file" "$release/deploy/huoshan/$file"; then
@@ -55,11 +55,9 @@ files = [path for path in state.rglob("*.sqlite") if path.name != "metadata.sqli
 if len(files) != 1:
     raise SystemExit(f"Expected one production database, found {len(files)}")
 with closing(sqlite3.connect(files[0].as_uri() + "?mode=ro", uri=True, timeout=15)) as source:
-    with closing(sqlite3.connect("pre-deploy.sqlite")) as backup:
-        source.backup(backup)
-        if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-            raise SystemExit("Production backup failed SQLite integrity check")
-print("SQLite backup verified", flush=True)
+    if source.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
+        raise SystemExit("Production SQLite quick check failed")
+print("SQLite read-only check passed", flush=True)
 PY
 
 switch_to() {
@@ -138,4 +136,4 @@ for endpoint in http://127.0.0.1:8787 https://parity.sirhao.top; do
   printf 'Verified %s\n' "$endpoint"
 done
 trap - EXIT INT TERM HUP
-printf 'ACTIVE %s\nBACKUP %s/pre-deploy.sqlite\n' "$(readlink -f "$base/current")" "$PWD"
+printf 'ACTIVE %s\n' "$(readlink -f "$base/current")"

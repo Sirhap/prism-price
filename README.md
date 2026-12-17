@@ -52,7 +52,7 @@ Prices and availability reflect public snapshots. Check the source store for cur
   - Strict privacy sanitization (`hideTelegramContacts`) across public APIs, HTML pages, and LLM indexes.
 - **Dual Runtime Deployment**:
   - **Edge Native**: TypeScript on **Cloudflare Workers** + **Workers Static Assets** + **Cloudflare D1** SQLite.
-  - **Self-Hosted**: Pre-bundled **Miniflare / workerd** runtime in [`deploy/huoshan/`](deploy/huoshan/README.md) with local persistent SQLite, systemd services, automated online backups, and Nginx/OpenResty reverse proxy support.
+  - **Self-Hosted**: Pre-bundled **Miniflare / workerd** runtime in [`deploy/huoshan/`](deploy/huoshan/README.md) with local persistent SQLite, systemd services, and Nginx/OpenResty reverse proxy support.
 
 ---
 
@@ -156,7 +156,7 @@ For offline navigation checks, run `npm run test:browser:navigation` after `npm 
 - [`public/`](public/) — Responsive web app (`index.html`, `app.js`, `i18n.js`, `styles.css`), guide pages (`/about/`, `/guide/*`, `/open-store-guide/`), and `robots.txt`.
 - [`migrations/`](migrations/) — Cloudflare D1 / SQLite schema migrations.
 - [`tests/`](tests/) — Vitest Workers-pool tests (`i18n`, search, collector, SEO, APIs) and Node check scripts.
-- [`deploy/huoshan/`](deploy/huoshan/README.md) — Self-hosted Miniflare/`workerd` runner, systemd units, Nginx config, and online SQLite backup scripts.
+- [`deploy/huoshan/`](deploy/huoshan/README.md) — Self-hosted Miniflare/`workerd` runner, systemd units, Nginx config, and deployment scripts.
 - [`src/shared/`](src/shared/) — Runtime helpers the ingest endpoint needs (16688 platform keys, LDXP offer versions, snapshot limits).
 - **Sync tooling** — Collection and incremental push are maintained in [github.com/Sirhap/ldxp-sync-kit](https://github.com/Sirhap/ldxp-sync-kit); this repository only receives pushes through `POST /api/ingest`.
 - [`BRAND-RULES.md`](BRAND-RULES.md) — Specification for brand & category regex rules in `src/config/brand-rules.json`.
