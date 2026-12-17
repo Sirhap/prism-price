@@ -21,7 +21,8 @@ html:has(.ph-sheet[open]) { overflow: hidden; }
   --size: 44px;
   bottom: calc(env(safe-area-inset-bottom) + 1px);
   --pet-left: calc(10px + env(safe-area-inset-left));
-  --pet-right: calc(10px + env(safe-area-inset-right));
+  /* 换手落地时球会压扁，右缘最多伸出人物框约 11px。 */
+  --pet-right: calc(12px + env(safe-area-inset-right));
   left: var(--pet-left);
 }
 .phone .kun-pet.is-docked-right { left: auto; right: var(--pet-right); }

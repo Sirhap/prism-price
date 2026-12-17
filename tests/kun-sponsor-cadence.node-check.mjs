@@ -47,9 +47,7 @@ function simulate({ hasSponsor = true, reducedMotion = false, modal = false } = 
     requestAnimationFrame: fn => add(() => fn(now), 100), cancelAnimationFrame: id => jobs.delete(id),
     matchMedia: query => Object.assign(new EventTarget(), { matches: query.startsWith("(prefers") ? reducedMotion : true }),
     L: zh => zh, duration: 2400, shotDuration: 3200, ResizeObserver: class { observe() {} },
-    createBasketballRig: () => ({ reset() {} }),
-    ballAt: move => { draws.push(move); return { x: 160, y: 654 }; },
-    jumpAt: () => ({ height: 0 }),
+    createBasketballRig: () => ({ reset() {}, draw: move => draws.push(move) }),
   });
   return { attempts, draws, bubble, until };
 }

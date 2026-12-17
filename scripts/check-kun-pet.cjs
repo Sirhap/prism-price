@@ -72,8 +72,14 @@ async function state(page) {
 
 async function assertArtPainted(page) {
   const art = page.locator("#kun-mobile-art");
-  assert(await art.isVisible(), "mobile must use the standalone raster");
-  assert(!(await page.locator("#kunPet .kun-play svg").isVisible()), "mobile fell back to SVG");
+  assert(await art.isVisible(), "mobile idle body must use the standalone raster");
+  const svg = page.locator("#kunPet .kun-play svg");
+  if (await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+    assert(!(await svg.isVisible()), "reduced motion must keep the full standalone image");
+  } else {
+    await svg.waitFor();
+    assert.equal(await svg.locator(".kun-baby").evaluate(node => getComputedStyle(node).animationName), "kun-peek");
+  }
   // WebKit can report the element visible before the async raster reaches
   // the compositor. Use the decoded image and a paint turn for both snapshots.
   await art.evaluate(async img => {
@@ -83,12 +89,19 @@ async function assertArtPainted(page) {
   const rect = await art.boundingBox();
   assert(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= (await state(page)).viewport,
     "sprite extends outside the viewport");
+  const pixels = await petPixels(page, rect);
+  assert(pixels.first <= .10 && pixels.last >= .88, "clipped silhouette: " + JSON.stringify(pixels));
+  assert(pixels.coverage.every(n => n >= .20), "missing pet section: " + JSON.stringify(pixels));
+  assert(pixels.color[0] > .08 && pixels.color[1] > .12, "missing gold head/face: " + JSON.stringify(pixels));
+}
+
+async function petPixels(page, rect) {
   // Compare to the same navigation background with the pet art switched off.
   // Require a colored head, packed body, and feet near the original silhouette limits.
   const clip = { x: Math.ceil(rect.x), y: Math.ceil(rect.y), width: Math.floor(rect.width) - 1, height: Math.floor(rect.height) - 1 };
   const shown = await page.screenshot({ clip, scale: "css" });
   const bg = await page.screenshot({ clip, scale: "css", style: "#kunPet .kun-play { visibility: hidden !important }" });
-  const pixels = await page.evaluate(async ({ shown, bg }) => {
+  return page.evaluate(async ({ shown, bg }) => {
     async function data(base64) {
       const img = new Image();
       img.src = "data:image/png;base64," + base64;
@@ -124,9 +137,63 @@ async function assertArtPainted(page) {
       last: rows.findLastIndex(n => n >= 3) / height,
     };
   }, { shown: shown.toString("base64"), bg: bg.toString("base64") });
-  assert(pixels.first <= .10 && pixels.last >= .88, "clipped silhouette: " + JSON.stringify(pixels));
-  assert(pixels.coverage.every(n => n >= .20), "missing pet section: " + JSON.stringify(pixels));
-  assert(pixels.color[0] > .08 && pixels.color[1] > .12, "missing gold head/face: " + JSON.stringify(pixels));
+}
+
+async function assertMobileShoulderAndDance(page) {
+  await dockRight(page);
+  const play = page.locator("#kunPet .kun-play");
+  await play.tap();
+  const shoulder = page.locator('#kunPet[data-hoops="shoulder"]');
+  const arm = shoulder.locator("#kun-right-arm");
+  await arm.waitFor();
+  const start = await arm.getAttribute("d");
+  await page.waitForFunction(before => {
+    const pet = document.querySelector('#kunPet[data-hoops="shoulder"]');
+    return pet && pet.querySelector("#kun-right-arm").getAttribute("d") !== before &&
+      Number(pet.querySelector(".kun-accent").getAttribute("opacity")) > .2;
+  }, start);
+  // Docking on the right should reverse shots only. A mirrored ball would jump sides on reset.
+  const [figure, ball] = await Promise.all([play.boundingBox(), shoulder.locator(".kun-ball").boundingBox()]);
+  assert(ball.x + ball.width / 2 < figure.x + figure.width / 2, "shoulder pop switched the ball to the other hand");
+  // Missing image layers can still leave valid arm paths and the shadow on screen.
+  const pixels = await petPixels(page, figure);
+  assert(pixels.color[0] + pixels.color[1] > .15 && pixels.coverage[3] > .1,
+    "missing head or legs during shoulder pop: " + JSON.stringify(pixels));
+  await page.locator("#kunPet:not([data-action]):not([data-hoops]) #kun-mobile-art").waitFor();
+  await play.tap();
+  await play.tap();
+  const dance = page.locator('#kunPet[data-action="dance"] svg');
+  await dance.waitFor();
+  for (const [part, name] of [[".kun-body", "kun-dance"], [".kun-baby", "kun-hop"]]) {
+    assert.equal(await dance.locator(part).evaluate(node => getComputedStyle(node).animationName), name);
+  }
+}
+
+async function assertMobileShot(page) {
+  await page.locator("#kunPet .kun-play").tap();
+  // Sample the jump once both the player and the ball have risen, regardless of frame rate.
+  await page.waitForFunction(() => {
+    const pet = document.querySelector('#kunPet[data-hoops="shot"]');
+    if (!pet) return false;
+    const box = pet.getBoundingClientRect();
+    const rect = selector => pet.querySelector(selector).getBoundingClientRect();
+    const board = rect(".kun-hoop rect");
+    return board.height > 0 && board.left > box.right && board.right <= innerWidth &&
+      rect(".kun-pants").bottom < box.top + box.height * .8 &&
+      rect(".kun-shoes").bottom < box.top + box.height * .85 &&
+      rect(".kun-ball").bottom < box.top + box.height * .5;
+  });
+  await page.locator("#kunPet:not([data-action]):not([data-hoops]) #kun-mobile-art").waitFor();
+  await assertArtPainted(page);
+}
+
+async function dockRight(page) {
+  const start = await page.locator("#kunPet .kun-play").boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(page.viewportSize().width - 13, start.y + start.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.locator("#kunPet.is-docked-right").waitFor();
 }
 
 async function assertSwipeFits(page, direction) {
@@ -188,12 +255,7 @@ async function selectRear(page) {
       await assertArtPainted(page);
       assert.equal((await state(page)).leftSlot, "62px");
       await assertSwipeFits(page, "down");
-      const start = await page.locator("#kunPet .kun-play").boundingBox();
-      await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(307, start.y + start.height / 2, { steps: 8 });
-      await page.mouse.up();
-      await page.waitForFunction(() => document.querySelector("#kunPet").classList.contains("is-docked-right"));
+      await dockRight(page);
       assert.equal((await state(page)).rightSlot, "62px");
       await assertSwipeFits(page, "up");
       await page.locator(".ph-ai").click();
@@ -241,11 +303,12 @@ async function selectRear(page) {
       const src = await restricted.page.locator("#kun-mobile-art").getAttribute("src");
       assert(src?.startsWith(origin + mobileArt), "mobile image must be directly same-origin");
       assert.equal(await restricted.page.locator("#kun-art").getAttribute("href"), null, "desktop-only SVG must not have loaded");
-      await restricted.page.locator("#kunPet .kun-play").click();
-      await restricted.page.waitForFunction(() => document.querySelector(".kun-mobile-ball").style.left);
-      assert(await restricted.page.locator("#kun-mobile-art").isVisible(), "whole figure must stay visible during animation");
+      await restricted.page.addStyleTag({ content: '#kunPet use[href="#kun-art"] { display: none !important }' });
+      await assertMobileShoulderAndDance(restricted.page);
+      assert.equal(restricted.requests.filter(p => p === mobileArt).length, 1);
+      assert(!restricted.requests.includes(desktopArt));
       assert.deepEqual(restricted.errors, []);
-      console.log("Strict image CSP supports the direct mobile asset and basketball motion.");
+      console.log("Strict image CSP: painted shoulder pop, moving arm and double-tap dance with one PNG.");
     } finally { await restricted.context.close(); }
 
     const larger = await fixture(browser, { width: 820, height: 1180 });
@@ -295,6 +358,12 @@ async function selectRear(page) {
         await rear.waitFor({ state: "hidden" });
         await front.waitFor();
         assert.equal(theatre.requests.filter(url => url === rearArt).length, 1);
+        if (mobile) {
+          await assertMobileShot(page);
+          assert.equal(theatre.requests.filter(p => p === mobileArt).length, 1);
+          assert(!theatre.requests.includes(desktopArt));
+          console.log("Mobile jump shot: player and ball rise, backboard fits and idle artwork returns.");
+        }
         assert.deepEqual(theatre.errors, []);
         console.log(`${mobile ? "Mobile" : "Desktop"}: original shoulder, real rear portrait and motion, then front returns.`);
       } finally { await theatre.context.close(); }

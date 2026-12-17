@@ -1,4 +1,4 @@
-import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./kun-basketball.mjs?v=3";
+import { createBasketballRig, duration, shotDuration } from "./kun-basketball.mjs?v=3";
 
 /** 首页电子宠物。仅在本机记住收起偏好，彩蛋和拖动不发请求。 */
 (() => {
@@ -26,7 +26,6 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
   let animation = 0;
   const rig = createBasketballRig(pet);
   const mobileBall = play.querySelector(".kun-mobile-ball");
-  const mobileArt = play.querySelector(".kun-mobile-art");
   const rearArt = play.querySelector(".kun-rear-art");
   let rearLoading, rearAttempts = 0, rearGeneration = 0;
 
@@ -79,22 +78,6 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
       !document.querySelector("dialog[open], .modal:not([hidden]), .ai-panel:not([hidden])");
   }
 
-  function drawMobile(move, elapsed, direction) {
-    const { x, y, front, angle, squash } = ballAt(move, elapsed, direction);
-    const ballX = direction < 0 && move !== "shot" ? 504 - x : x;
-    mobileBall.style.left = (ballX - 80) / 320 * 100 + "%";
-    mobileBall.style.top = (y - 332) / 500 * 100 + "%";
-    mobileBall.style.zIndex = front ? "2" : "0";
-    mobileBall.style.transform = `translate(-50%, -50%) rotate(${angle}deg) scale(${1 + squash}, ${1 - squash})`;
-    const hop = move === "shot" ? jumpAt(elapsed).height : 0;
-    const sway = move === "shoulder" ? (x - 160) / 13 : (ballX - 252) / 62;
-    mobileArt.style.transform = `translate(${sway}%, ${-hop / 5}%) rotate(${sway * 1.25}deg)`;
-  }
-
-  function resetMobile() {
-    mobileBall.removeAttribute("style");
-    mobileArt.removeAttribute("style");
-  }
   const actions = [
     ["shoulder", "铁山靠！", "Shoulder pop!"],
     ["rear-shoulder", "背影铁山靠！", "Back-view shoulder pop!"],
@@ -148,12 +131,12 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
       pet.removeAttribute("data-rear-view");
       pet.style.removeProperty("--kun-turn");
       rearArt.removeAttribute("style");
+      mobileBall.style.removeProperty("top");
     }
     clearTimeout(timer);
     clearTimeout(lookTimer);
     cancelAnimationFrame(animation);
     rig.reset();
-    resetMobile();
     delete pet.dataset.action;
     delete pet.dataset.auto;
     speech.textContent = "";
@@ -185,14 +168,13 @@ import { ballAt, createBasketballRig, duration, jumpAt, shotDuration } from "./k
       return;
     }
     const rear = action === "rear-shoulder";
-    const draw = pet.dataset.renderer === "mobile" ? drawMobile : rig.draw;
     const begin = () => {
       const start = performance.now();
       function tick(now) {
         const elapsed = now - start;
         if (elapsed >= length || (rear && !canPlayRear())) return rest();
         if (rear) drawRear(elapsed, onRight ? -1 : 1);
-        else draw(action, elapsed, onRight ? -1 : 1);
+        else rig.draw(action, elapsed, onRight ? -1 : 1);
         animation = requestAnimationFrame(tick);
       }
       animation = requestAnimationFrame(tick);

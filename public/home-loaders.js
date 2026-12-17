@@ -174,16 +174,31 @@
       petImage.setAttribute("href", source);
     });
   }
+  // 动作图层是可选的。全部就绪后才裁切待机图，任一层出错都保留完整人物。
+  function loadMobileLayers(source) {
+    const layers = pet.querySelectorAll(".kun-mobile-layer");
+    let pending = layers.length;
+    pet.removeAttribute("data-mobile-layers");
+    for (const layer of layers) {
+      layer.onload = () => {
+        layer.onload = null;
+        pending -= 1;
+        if (!pending && petMobileImage.src === source) pet.setAttribute("data-mobile-layers", "");
+      };
+      layer.setAttribute("href", source);
+    }
+  }
   function loadMobileArt() {
     if (petMobileArt) return petMobileArt;
     const url = new URL(assets.petMobileImage, location.origin);
     if (petMobileAttempts) url.searchParams.set("retry", String(petMobileAttempts));
     petMobileAttempts += 1;
-    // Mobile uses a single pre-cut image, not SVG references, masks or object URLs.
+    // 同一轮设置地址，让完整图和动作分层共用一次 PNG 下载。
     petMobileArt = new Promise((resolve, reject) => {
       petMobileImage.onload = () => resolve(true);
       petMobileImage.onerror = reject;
       petMobileImage.src = url.href;
+      loadMobileLayers(url.href);
     }).catch(() => {
       petMobileImage.removeAttribute("src");
       petMobileArt = undefined;

@@ -34,9 +34,9 @@
       })();
     </script>
     <link rel="stylesheet" href="/styles.css?v=frontload-1" />
-    <link rel="stylesheet" href="/phone.css?v=pet-visible-1" />
+    <link rel="stylesheet" href="/phone.css?v=pet-motion-1" />
     <link rel="stylesheet" href="/pwa-install.css?v=install-1" />
-    <link rel="stylesheet" href="/kun-pet.css?v=pet-rear-1" />
+    <link rel="stylesheet" href="/kun-pet.css?v=pet-motion-1" />
     <link rel="stylesheet" href="/desktop.css?v=desktop-a-1" media="(min-width: 1041px)" />
     <link rel="preload" as="script" href="/phone.js?v=nav-reuse-2" media="(max-width: 760px), (pointer: coarse) and (max-width: 1024px) and (max-height: 540px)" />
     <script src="/i18n.js?v=tools-workbench-1" defer></script>
@@ -741,24 +741,40 @@
             </g>
             <ellipse class="kun-ball-shadow" rx="58" ry="8" fill="#201934"/>
             <g class="kun-ball">
-              <g class="kun-spin" fill="#c56c44" stroke="#210e0b" stroke-width="3.5">
-                <circle r="59"/>
-                <path fill="none" d="M-58 -8Q-18 33 36 46M-52 27Q-15 30 42 -42M-36 -47Q-28 -13 -2 18Q11 34 13 57M5 -57Q-6 1 58 8"/>
+              <g class="kun-spin">
+                <g id="kun-ball-shape" fill="#c56c44" stroke="#210e0b" stroke-width="3.5">
+                  <circle r="59"/>
+                  <path fill="none" d="M-58 -8Q-18 33 36 46M-52 27Q-15 30 42 -42M-36 -47Q-28 -13 -2 18Q11 34 13 57M5 -57Q-6 1 58 8"/>
+                </g>
               </g>
             </g>
             <path class="kun-pants" fill="#dad8dc" stroke="#100d11" stroke-width="3.5"/>
-            <use class="kun-shoes" href="#kun-art" clip-path="url(#kun-shoes)"/>
+            <!-- 手机 PNG 已裁成整个 viewBox。直接嵌入各层，避开手机上偶发缺图的栅格 use 引用。 -->
+            <g class="kun-shoes" clip-path="url(#kun-shoes)">
+              <use href="#kun-art"/>
+              <image class="kun-mobile-layer" x="80" y="332" width="320" height="500"/>
+            </g>
             <g class="kun-shirt">
               <path fill="#1c1b21" stroke="#100d11" stroke-width="3" d="M170 647Q147 619 207 615L316 615Q372 631 342 653L337 680H168Z"/>
-              <use href="#kun-art" clip-path="url(#kun-jersey)"/>
+              <g clip-path="url(#kun-jersey)">
+                <use href="#kun-art"/>
+                <image class="kun-mobile-layer" x="80" y="332" width="320" height="500"/>
+              </g>
             </g>
             <g class="kun-head">
-              <use href="#kun-art" clip-path="url(#kun-silhouette)"/>
+              <use class="kun-held-ball" href="#kun-ball-shape" x="160" y="654"/>
+              <g clip-path="url(#kun-silhouette)">
+                <use href="#kun-art"/>
+                <image class="kun-mobile-layer" x="80" y="332" width="320" height="500"/>
+              </g>
               <!-- 小鸡跃起后露出的发顶。 -->
               <path fill="#c8bdc5" d="M202 424Q244 409 288 413L274 432Q235 452 206 438Z"/>
               <path fill="none" stroke="#100d11" stroke-width="3" d="M202 424Q244 409 289 413"/>
               <g class="kun-baby">
-                <use href="#kun-art" clip-path="url(#kun-chick)"/>
+                <g clip-path="url(#kun-chick)">
+                  <use href="#kun-art"/>
+                  <image class="kun-mobile-layer" x="80" y="332" width="320" height="500"/>
+                </g>
               </g>
               <g class="kun-gaze" fill="white" visibility="hidden">
                 <circle cx="267.5" cy="528.5" r="7.3"/><circle cx="330.5" cy="528.5" r="7.3"/>
@@ -845,10 +861,10 @@
       </div>
     </div>
     <script src="/pwa-install.js?v=install-1" defer></script>
-    <script src="/home-loaders.js?v=pet-sprite-1" defer
+    <script src="/home-loaders.js?v=pet-motion-1" defer
       data-phone="/phone.js?v=nav-reuse-2" data-crop="/sponsor-crop.js?v=sponsor-4x3"
       data-markdown="/ai-markdown.js?v=md-1" data-stream="/ai-stream.js?v=ai-stream-1"
-      data-assistant="/ai-assistant.js?v=frontload-1" data-pet="/kun-pet.js?v=pet-rear-1"
+      data-assistant="/ai-assistant.js?v=frontload-1" data-pet="/kun-pet.js?v=pet-motion-1"
       data-pet-image="/kun-pet.webp?v=1" data-pet-mobile-image="/kun-pet-mobile.png?v=pet-sprite-1"></script>
     <script src="/sponsors.js?v=frontload-1" defer></script>
   </body>
