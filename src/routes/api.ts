@@ -494,9 +494,10 @@ export async function handleGetProducts(
         : PRODUCT_PLAN_SET.has(row.attr_plan)
           ? row.attr_plan
           : "";
+    const sponsoredOffer = sponsor?.offers.get(row.group_key);
     return {
       id: row.group_key,
-      ...(sponsor?.groups.has(row.group_key) ? { sponsored: true } : {}),
+      ...(sponsoredOffer ? { sponsored: true, sponsoredOffer } : {}),
       name: row.display_name,
       group: row.brand_group,
       category: row.shop_category,

@@ -74,7 +74,6 @@
   function product(item) {
     const key = escapeHtml(item.id);
     const tags = [formatGroupLabel(item.group), item.warrantyText || item.category];
-    if (item.sponsored) tags.unshift(L("赞助", "Sponsored"));
     if (item.offers?.[0]?.stockBand === "out") tags.unshift(L("最低价缺货", "Lowest out of stock"));
     return `<article class="ph-card" data-product-key="${key}">
       <div class="ph-info">
@@ -85,6 +84,7 @@
         </button>
         ${star(item.id, "product", isProductFavorited(item.id))}
       </div>
+      ${renderSponsoredOffer(item)}
       <div class="ph-line ph-bottom">
         <b class="ph-price">${price(item.minPrice)}${item.shopCount > 1 ? `<small>${L("起", "+")}</small>` : ""}</b>
         <button class="ph-add" data-compare-product="${key}" aria-pressed="${isProductCompared(item.id)}" aria-label="${L("加入或移出对比", "Toggle comparison")}">${icon("compare", 19)}</button>

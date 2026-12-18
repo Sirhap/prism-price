@@ -115,6 +115,10 @@ it("赞助按商品、店铺、自然结果排序，首页、搜索和翻页只�
     expect(await read(origin, stock + "&q=另一款")).toEqual(["+shop-match"]);
     expect(await read(origin, stock + "&pageSize=1&page=2")).toEqual(["ordinary"]);
   }
+  const mixed = await handleGetProducts(new URL("http://localhost/api/products?q=混合"), env);
+  expect(await mixed.json()).toMatchObject({ items: [{
+    shopName: "普通商店", sponsoredOffer: { shopName: "目标商店 T%_", price: 4, itemUrl: "https://fixture.invalid/item/mixed" },
+  }] });
   await env.DB.prepare("UPDATE sponsor_ads SET review_status='pending' WHERE id <> 'shop'").run();
   expect((await read("http://localhost")).filter(id => id.startsWith("+"))).toHaveLength(3);
   await env.DB.prepare("UPDATE sponsor_ads SET review_status='approved', expires_at=? WHERE id='item'").bind(now).run();

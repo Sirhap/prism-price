@@ -2657,6 +2657,13 @@ function renderOfferPanel(item) {
   return `<div class="offer-panel">${rowsHtml}${expandHtml}</div>`;
 }
 
+function renderSponsoredOffer(item) {
+  const offer = item.sponsoredOffer;
+  const url = offer && safeUrl(offer.itemUrl);
+  if (!url) return "";
+  return `<a class="badge badge-brand" href="${escapeHtml(url)}" target="_blank" rel="sponsored noopener noreferrer">${L("赞助", "Sponsored")} · ${escapeHtml(offer.shopName)} ${formatPrice(offer.price)} ↗</a>`;
+}
+
 function renderProductRow(item) {
   if (window.prismPhone) return window.prismPhone.product(item);
   const expanded = state.expandedGroupKeys.has(item.id);
@@ -2692,7 +2699,7 @@ function renderProductRow(item) {
                 ${getGroupIconHtml(item.group)}
                 <span>${escapeHtml(formatGroupLabel(item.group))}</span>
               </span>
-              ${item.sponsored ? `<span class="badge badge-brand">${L("赞助", "Sponsored")}</span>` : ""}
+              ${renderSponsoredOffer(item)}
               ${multiShopBadge}
               ${stockBadge}
               ${buildAttributeBadges(item)}
