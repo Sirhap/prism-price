@@ -2692,6 +2692,7 @@ function renderProductRow(item) {
                 ${getGroupIconHtml(item.group)}
                 <span>${escapeHtml(formatGroupLabel(item.group))}</span>
               </span>
+              ${item.sponsored ? `<span class="badge badge-brand">${L("赞助", "Sponsored")}</span>` : ""}
               ${multiShopBadge}
               ${stockBadge}
               ${buildAttributeBadges(item)}

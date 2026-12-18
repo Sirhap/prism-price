@@ -105,7 +105,7 @@ function cachedResponse(response: Response, maxAge: number, stale = false, origi
 }
 
 /**
- * 公开结果新鲜10分钟（分页店铺列表和库存筛选30秒）、成功副本最长保留24小时。限额触发后在当前节点熔断至UTC零点；
+ * 公开结果新鲜10分钟（分页店铺列表、赞助排序和库存筛选30秒）、成功副本最长保留24小时。限额触发后在当前节点熔断至UTC零点；
  * 有匹配副本则回退，没有副本返回明确503，不把其它搜索结果冒充当前结果。
  * Cache API按节点缓存且可能被淘汰，不是持久备份。
  */
@@ -121,10 +121,11 @@ export async function withPublicResponseCache(
   const time = now();
   const stockFiltered = url.pathname === "/api/products" &&
     ["hideRecentOutOfStock", "hideLastSyncOutOfStock"].some(filter => url.searchParams.get(filter) === "1");
-  const useShortCache = url.pathname === "/api/shops" || stockFiltered;
+  const rankedProducts = url.pathname === "/api/products" && new URL(key.url).searchParams.get("sort") === "relevance";
+  const useShortCache = url.pathname === "/api/shops" || stockFiltered || rankedProducts;
   const freshSeconds = useShortCache ? FILTERED_RESULTS_FRESH_SECONDS : PUBLIC_FRESH_SECONDS;
   // List statistics and their responses must expire within the same stock window.
-  const stockWindow = stockFiltered && !url.searchParams.get("offerKey")?.trim() ? stockCatalogWindowStart(time) : undefined;
+  const stockWindow = (stockFiltered || rankedProducts) && !url.searchParams.get("offerKey")?.trim() ? stockCatalogWindowStart(time) : undefined;
   const browserMaxAge = stockWindow === undefined ? Math.min(60, freshSeconds)
     : Math.floor((stockWindow + STOCK_CATALOG_WINDOW_SECONDS * 1000 - time) / 1000);
   const blockUrl = new URL(PREFIX + "/quota/" + new Date(time).toISOString().slice(0, 10), request.url);

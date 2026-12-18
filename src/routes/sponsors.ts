@@ -552,3 +552,11 @@ export async function handleSponsorAdmin(request: Request, db: D1Database): Prom
   }
   return failure('未知操作');
 }
+
+/** Use the same approval, revocation and expiry rules as the public placements. */
+export async function activeSponsorLinks(db: D1Database, now: number): Promise<string[]> {
+  const { results } = await db.prepare(`SELECT DISTINCT link_url FROM sponsor_ads
+    WHERE ${activeSql} AND ${sponsorsEnabledSql} AND link_url IS NOT NULL`)
+    .bind(now).all<{ link_url: string }>();
+  return results.map(row => row.link_url);
+}

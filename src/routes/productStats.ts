@@ -1,3 +1,4 @@
+import type { SponsorOrder } from "./sponsoredProducts";
 import { PRODUCT_GROUPS } from "../types";
 import {
   PRODUCT_DURATION_OPTIONS, PRODUCT_PLAN_OPTIONS, PRODUCT_PLAN_SET, PRODUCT_PRICE_OPTIONS,
@@ -135,6 +136,7 @@ export async function loadPublicStockWindow(
   db: D1Database, stock: StockFilter,
   recommendedShops: string[], query: NormalizedProductQuery,
   filters: readonly { key: string; clause: string; params: Array<string | number> }[],
+  sponsor?: SponsorOrder,
 ): Promise<ReturnType<typeof summarizeProducts>> {
   const { sort } = query.appliedFilters;
   const dimensions = [
@@ -169,6 +171,8 @@ export async function loadPublicStockWindow(
   const selectedAnd = selected ? `AND ${selected}` : "";
   // With zero recommendation bonus, popularity is monotonic in shop_count.
   // Read just the ordered public window; only the groups with a nonzero score need a rerank.
+  const prefix = sponsor?.prefix ?? "";
+  const sponsorParams = sponsor?.params ?? [];
   const unchangedOrder = splitRanking ? "shop_count DESC, min_price ASC, group_key ASC" : ordering;
   const unscoredOnly = splitRanking ? "AND p.group_key NOT IN (SELECT scored_key FROM preview_scores)" : "";
   const scored = splitRanking ? `
@@ -192,18 +196,18 @@ export async function loadPublicStockWindow(
             SELECT p.group_key, p.shop_count, p.min_price${updated}${unaffectedBonus}
             FROM product_groups p ${splitRanking ? "" : ranking.join} WHERE p.group_key NOT IN (SELECT group_key FROM affected_groups)
             ${unscoredOnly} ${selectedAnd}
-            ORDER BY ${unchangedOrder} LIMIT ?
+            ORDER BY ${prefix}${unchangedOrder} LIMIT ?
           )
           ${scored}
           UNION ALL
           SELECT a.group_key, a.shop_count, a.min_price${updated}${affectedBonus}
           FROM available_groups a CROSS JOIN product_groups p ON p.group_key = a.group_key
           ${selected ? `WHERE ${selected.replace(/\bmin_price\b/g, "a.min_price")}` : ""}
-        ) ORDER BY ${ordering} LIMIT ?
+        ) ORDER BY ${prefix}${ordering} LIMIT ?
       )) AS orderedKeys
     FROM scope`).bind(...stock.params, ...(recommendsShops ? [JSON.stringify(recommendedShops)] : []),
-      ...params, ...counters.map(counter => counter.value), ...params, PUBLIC_PRODUCT_RESULT_LIMIT,
-      ...(splitRanking ? params : []), ...params, PUBLIC_PRODUCT_RESULT_LIMIT)
+      ...params, ...counters.map(counter => counter.value), ...params, ...sponsorParams, PUBLIC_PRODUCT_RESULT_LIMIT,
+      ...(splitRanking ? params : []), ...params, ...sponsorParams, PUBLIC_PRODUCT_RESULT_LIMIT)
     .first<Record<string, number | string>>();
   const readCounts = (dimension: number, includeZeros = false): Record<string, number> =>
     Object.fromEntries(dimensions[dimension][1].flatMap((value, index) => {

@@ -1,3 +1,4 @@
+import { sponsorOrder } from "./sponsoredProducts";
 import { normalizeStoredStockStatus, observedStockBand } from "../../public/stock-observation.mjs";
 import { isSelfHostedSubmission, normalizeSubmittedShopUrl } from "../collector/submittedShopUrl";
 import { authenticated as adminAuthenticated, getIngestHash, handleAdminRoute, matchesIngestSecret, settings as adminSettings } from "./admin";
@@ -375,11 +376,19 @@ export async function handleGetProducts(
       }
     } catch (error) { if (!/no such table/i.test(String(error))) throw error; }
   }
+  const sponsor = sort === "relevance" && enableRecommendation && !fullCatalog
+    ? await sponsorOrder(env.DB, url, version, stockFilter, requestedAt) : undefined;
+  if (sponsor) {
+    recommendationKey += sponsor.key;
+    orderSql = orderSql.replace("ORDER BY ", "ORDER BY " + sponsor.prefix);
+    stockOrderSql = stockOrderSql.replace("ORDER BY ", "ORDER BY " + sponsor.prefix);
+    orderParams.unshift(...sponsor.params);
+  }
   const listOrderParams = [...orderParams, ...topShops];
   const scopeKey = searchTerms(q).join(" ");
   const stockWindow = stockFilter && cacheStockCatalog && !fullCatalog && !q
     ? await cachedQuery(url, `stock-home-catalog:${JSON.stringify([version, stockAsOf, appliedFilters, appliedPriceRange, recommendationKey])}`,
-      () => loadPublicStockWindow(env.DB, stockFilter, topShops, normalizedQuery, filters), STOCK_CATALOG_WINDOW_SECONDS)
+      () => loadPublicStockWindow(env.DB, stockFilter, topShops, normalizedQuery, filters, sponsor), STOCK_CATALOG_WINDOW_SECONDS)
     : undefined;
   const stockCatalog = !stockWindow && stockFilter && cacheStockCatalog
     ? await cachedProductStats(url, `stock-catalog:${JSON.stringify([version, stockAsOf, Boolean(hideLastSyncOutOfStock), q, sort, recommendationKey])}`, () =>
@@ -487,6 +496,7 @@ export async function handleGetProducts(
           : "";
     return {
       id: row.group_key,
+      ...(sponsor?.groups.has(row.group_key) ? { sponsored: true } : {}),
       name: row.display_name,
       group: row.brand_group,
       category: row.shop_category,

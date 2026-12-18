@@ -74,6 +74,7 @@
   function product(item) {
     const key = escapeHtml(item.id);
     const tags = [formatGroupLabel(item.group), item.warrantyText || item.category];
+    if (item.sponsored) tags.unshift(L("赞助", "Sponsored"));
     if (item.offers?.[0]?.stockBand === "out") tags.unshift(L("最低价缺货", "Lowest out of stock"));
     return `<article class="ph-card" data-product-key="${key}">
       <div class="ph-info">

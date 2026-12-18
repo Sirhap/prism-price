@@ -82,3 +82,45 @@ it("关键词可见分支不重叠，保留价格、店名匹配、分面和各�
     clock.mockRestore();
   }
 });
+
+it("赞助按商品、店铺、自然结果排序，首页、搜索和翻页只提升可见报价", async ({ onTestFinished }) => {
+  const now = time;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  onTestFinished(() => { clock.mockRestore(); });
+  await env.DB.batch([
+    env.DB.prepare("UPDATE shops SET canonical_url='https://wzyp.cn/shop/demo' WHERE id='featured'"),
+    ...[
+      ["shop", "https://pay.ldxp.cn/shop/demo/?utm_source=test"],
+      ["item", "https://fixture.invalid/item/older"],
+      ["duplicate", "https://fixture.invalid/item/older"],
+    ].map(([id, link]) => env.DB.prepare(`INSERT INTO sponsor_ads
+      (id,code_hash,code_hint,duration,unit,created_at,redeemed_at,expires_at,title,link_url)
+      VALUES (?,?,?,1,'days',?,?,?,'推广',?)`).bind(id,id,id,now,now,now+86400000,link)),
+  ]);
+  const read = async (base: string, params = "") => {
+    const response = await handleGetProducts(new URL("/api/products?" + params, base), env);
+    const { items } = await response.json<{ items: { id: string; sponsored?: boolean }[] }>();
+    return items.map(item => (item.sponsored ? "+" : "") + item.id);
+  };
+  for (const origin of ["http://localhost", "https://sponsored.example"]) {
+    expect((await read(origin))[0]).toBe("+older");
+    expect((await read(origin, "q=样例"))[0]).toBe("+older");
+    expect((await read(origin, "sort=price-asc"))[0]).toBe("closed-item");
+    const home = "hideRecentOutOfStock=1&sort=relevance&page=1&pageSize=6";
+    expect((await read(origin, home)).slice(0, 2)).toEqual(["+older", "+shop-match"]);
+    expect(await read(origin, home + "&q=样例&group=ChatGPT")).toEqual(["ordinary"]);
+    const stock = "hideLastSyncOutOfStock=1";
+    expect((await read(origin, stock))[0]).toBe("+shop-match");
+    expect(await read(origin, stock + "&q=样例")).toEqual(["ordinary", "mixed"]);
+    expect(await read(origin, stock + "&q=另一款")).toEqual(["+shop-match"]);
+    expect(await read(origin, stock + "&pageSize=1&page=2")).toEqual(["ordinary"]);
+  }
+  await env.DB.prepare("UPDATE sponsor_ads SET review_status='pending' WHERE id <> 'shop'").run();
+  expect((await read("http://localhost")).filter(id => id.startsWith("+"))).toHaveLength(3);
+  await env.DB.prepare("UPDATE sponsor_ads SET review_status='approved', expires_at=? WHERE id='item'").bind(now).run();
+  await env.DB.prepare("UPDATE sponsor_ads SET revoked_at=? WHERE id='shop'").bind(now).run();
+  expect((await read("http://localhost")).some(id => id.startsWith("+"))).toBe(false);
+  await env.DB.prepare("UPDATE sponsor_ads SET revoked_at=NULL WHERE id='shop'").run();
+  await env.DB.prepare("UPDATE admin_settings SET sponsors_enabled=0").run();
+  expect((await read("http://localhost")).some(id => id.startsWith("+"))).toBe(false);
+});

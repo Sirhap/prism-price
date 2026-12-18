@@ -145,3 +145,14 @@ it('可抓取目录分页缓存区分页码并忽略跟踪参数', async () => {
   expect(cache.publicCacheKey(first).url).toBe(cache.publicCacheKey(same).url);
   expect(cache.publicCacheKey(first).url).not.toBe(cache.publicCacheKey(second).url);
 });
+
+it("无库存筛选的默认搜索也按赞助窗口刷新，价格排序仍可复用", async () => {
+  const store = new MemoryStore();
+  let time = Date.parse("2026-12-18T00:00:05Z");
+  const read = (params: string) => withPublicResponseCache(request(params), async () => fresh("list"), store, () => time);
+  await read("?q=test");
+  await read("?q=test&sort=price-asc");
+  time += 26000;
+  expect((await read("?q=test")).headers.get("X-Prism-Cache")).toBe("MISS");
+  expect((await read("?q=test&sort=price-asc")).headers.get("X-Prism-Cache")).toBe("HIT");
+});
