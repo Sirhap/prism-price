@@ -35,6 +35,12 @@ function linkVariants(links: string[]): string[] {
 }
 
 interface SponsoredOffer {
+  id: string;
+  name: string;
+  shopId: string;
+  shopUrl: string;
+  stockCount: number | null;
+  stockStatus: string;
   shopName: string;
   itemUrl: string;
   price: number;
@@ -60,20 +66,27 @@ export async function sponsorOrder(
     const visible = stock ? `AND (${stock.hiddenOfferClause}) IS NOT TRUE` : "";
     const { results } = await db.prepare(`WITH links AS (SELECT value FROM json_each(?)),
       sponsored_shops AS (SELECT id FROM shops WHERE canonical_url IN links OR shop_url IN links)
-      SELECT group_key, direct, shopName, itemUrl, price FROM (
-      SELECT o.group_key, o.item_url IN links AS direct, s.shop_name AS shopName,
-        o.item_url AS itemUrl, o.price, ROW_NUMBER() OVER (
-          PARTITION BY o.group_key ORDER BY (o.item_url IN links) DESC, o.price, o.id
-        ) AS position
-      FROM offers o JOIN shops s ON s.id = o.shop_id
-      WHERE (o.item_url IN links OR o.shop_id IN sponsored_shops) ${visible}
-       ) WHERE position = 1`).bind(JSON.stringify(links), ...(stock?.params ?? []))
+      SELECT group_key, direct, id, name, shopId, shopUrl, shopName, itemUrl, price, stockCount, stockStatus
+      FROM (
+        SELECT o.group_key, o.item_url IN links AS direct, o.id, o.raw_name AS name,
+          o.shop_id AS shopId, s.shop_url AS shopUrl, s.shop_name AS shopName,
+          o.stock_count AS stockCount, o.stock_status AS stockStatus, o.item_url AS itemUrl, o.price,
+          ROW_NUMBER() OVER (
+            PARTITION BY o.group_key ORDER BY (o.item_url IN links) DESC, o.price, o.id
+          ) AS position
+        FROM offers o JOIN shops s ON s.id = o.shop_id
+        WHERE (o.item_url IN links OR o.shop_id IN sponsored_shops) ${visible}
+      ) WHERE position = 1`).bind(JSON.stringify(links), ...(stock?.params ?? []))
       .all<SponsoredOffer & { group_key: string; direct: number }>();
     return results;
   }, STOCK_CATALOG_WINDOW_SECONDS);
   if (!rows.length) return;
-  const offers = new Map(rows.map(({ group_key, shopName, itemUrl, price }) => [group_key, { shopName, itemUrl, price }]));
-  const direct = rows.filter(row => row.direct).map(row => row.group_key);
+  const offers = new Map<string, SponsoredOffer>();
+  const direct: string[] = [];
+  for (const { group_key, direct: isDirect, ...offer } of rows) {
+    offers.set(group_key, offer);
+    if (isDirect) direct.push(group_key);
+  }
   const params = direct.length ? [JSON.stringify(direct)] : [];
   if (direct.length < offers.size) params.push(JSON.stringify([...offers.keys()]));
   return { key, offers, params, prefix: "group_key IN (SELECT value FROM json_each(?)) DESC, ".repeat(params.length) };

@@ -2593,18 +2593,27 @@ function browserRefreshSupported(rawUrl) {
   } catch { return false; }
 }
 
+/** Keep cached full lists in price order for users switching back to price sorting. */
+function displayOffers(item) {
+  const full = state.fullOffersCache.get(fullOffersKey(item.id));
+  if (!full) return item.offers || [];
+  if (!item.sponsoredOffer) return full;
+  const index = full.findIndex(offer => offer.id === item.sponsoredOffer.id);
+  return index > 0 ? [full[index], ...full.slice(0, index), ...full.slice(index + 1)] : full;
+}
+
 function renderOfferPanel(item) {
   const cacheKey = fullOffersKey(item.id);
-  const offers = state.fullOffersCache.get(cacheKey) || item.offers || [];
+  const offers = displayOffers(item);
   const isLoadedFull = state.fullOffersCache.has(cacheKey);
   const isLoading = state.loadingOfferKeys.has(cacheKey);
   const remaining = Math.max(0, Number(item.offerCount || 0) - offers.length);
 
   const rowsHtml = offers
-    .map((offer, idx) => {
+    .map((offer) => {
       const link = safeUrl(offer.itemUrl);
       const shopLink = safeUrl(offer.shopUrl);
-      const isBest = idx === 0 && offers.length > 1;
+      const isBest = offer.price === item.minPrice && offers.length > 1;
       const shopNameHtml = offer.shopId
         ? `<button type="button" class="offer-shop-btn" data-open-shop="${escapeHtml(offer.shopId)}" title="${escapeHtml(L("点击查看店铺信息与风险提示", "View store profile & risk notice"))}">
              <span>${escapeHtml(offer.shopName)}</span>
@@ -2616,6 +2625,7 @@ function renderOfferPanel(item) {
         <div class="offer-row">
           <div class="offer-shop-cell">
             ${shopNameHtml}
+            ${item.sponsoredOffer && offer.id === item.sponsoredOffer.id ? `<span class="offer-tag">${L("赞助", "Sponsored")}</span>` : ""}
             ${browserRefreshSupported(shopLink) ? `<button type="button" class="copy-inline-btn" data-browser-refresh="offer" data-shop-id="${escapeHtml(offer.shopId || '')}" data-shop-url="${escapeHtml(shopLink)}" data-item-url="${escapeHtml(link || '')}" title="${escapeHtml(L("使用当前网络读取源站", "Fetch live source via your network"))}">${escapeHtml(L("↻ 刷新参考", "↻ Refresh"))}</button>` : ''}
             ${isBest ? `<span class="offer-tag is-best">${escapeHtml(L("★ 当前最低", "★ Best Price"))}</span>` : ""}
             ${offer.longTermOutOfStock
@@ -2661,7 +2671,7 @@ function renderSponsoredOffer(item) {
   const offer = item.sponsoredOffer;
   const url = offer && safeUrl(offer.itemUrl);
   if (!url) return "";
-  return `<a class="badge badge-brand" href="${escapeHtml(url)}" target="_blank" rel="sponsored noopener noreferrer">${L("赞助", "Sponsored")} · ${escapeHtml(offer.shopName)} ${formatPrice(offer.price)} ↗</a>`;
+  return `<a class="badge badge-brand" href="${escapeHtml(url)}" target="_blank" rel="sponsored noopener noreferrer">${L("赞助", "Sponsored")} · ${escapeHtml(offer.shopName)} ↗</a>`;
 }
 
 function renderProductRow(item) {
@@ -2669,7 +2679,8 @@ function renderProductRow(item) {
   const expanded = state.expandedGroupKeys.has(item.id);
   const isFaved = isProductFavorited(item.id);
   const isCompared = isProductCompared(item.id);
-  const spreadDiff = Number(item.maxPrice) - Number(item.minPrice);
+  const leadPrice = item.sponsoredOffer?.price ?? item.minPrice;
+  const spreadDiff = Number(item.maxPrice) - Number(leadPrice);
   const savePill =
     item.offerCount > 1 && Number.isFinite(spreadDiff) && spreadDiff >= 1
       ? `<span class="price-save-pill">${escapeHtml(L("立省", "Save"))} ¥${spreadDiff.toFixed(0)}</span>`
@@ -2679,13 +2690,13 @@ function renderProductRow(item) {
       ? `<span class="badge badge-brand">${escapeHtml(L(`${item.shopCount} 家同款比价`, `${item.shopCount} stores compared`))}</span>`
       : `<span class="badge">${escapeHtml(item.shopName)}</span>`;
   const stockBadge = item.offers?.[0]?.longTermOutOfStock
-    ? `<span class="badge badge-warn">${escapeHtml(item.offerCount > 1
+    ? `<span class="badge badge-warn">${escapeHtml(!item.sponsoredOffer && item.offerCount > 1
         ? L("最低价报价连续 3 天缺货", "Lowest offer out of stock for 3+ days")
         : L("连续 3 天缺货", "Out of stock for 3+ days"))}</span>`
     : "";
-  const itemLink = safeUrl(item.itemUrl);
+  const itemLink = safeUrl(item.sponsoredOffer?.itemUrl ?? item.itemUrl);
   const titleHtml = itemLink
-    ? `<a class="product-title" href="${escapeHtml(itemLink)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.name)}</a>`
+    ? `<a class="product-title" href="${escapeHtml(itemLink)}" target="_blank" rel="${item.sponsoredOffer ? "sponsored " : ""}noopener noreferrer">${escapeHtml(item.name)}</a>`
     : `<span class="product-title">${escapeHtml(item.name)}</span>`;
   const brandStyle = getGroupBrandStyle(item.group);
 
@@ -2732,11 +2743,11 @@ function renderProductRow(item) {
         </div>
         <div class="price-ticket">
           <div class="price-col">
-            ${formatPrice(item.minPrice)}
+            ${formatPrice(leadPrice)}
             ${savePill}
           </div>
           <div class="lead-shop-col">
-            ${item.shopName ? `<span class="offer-hint" title="${escapeHtml(L("最低报价店铺", "Lowest price store"))}">${escapeHtml(L("领衔：", "Best: "))}${escapeHtml(item.shopName)}</span>` : ""}
+            ${item.shopName ? `<span class="offer-hint" title="${escapeHtml(item.sponsoredOffer ? L("赞助店铺", "Sponsored store") : L("最低报价店铺", "Lowest price store"))}">${escapeHtml(L("领衔：", "Lead: "))}${escapeHtml(item.shopName)}</span>` : ""}
             ${renderOfferObservation(item.offers?.[0], false)}
           </div>
         </div>

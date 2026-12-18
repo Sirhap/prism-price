@@ -115,9 +115,15 @@ it("赞助按商品、店铺、自然结果排序，首页、搜索和翻页只�
     expect(await read(origin, stock + "&q=另一款")).toEqual(["+shop-match"]);
     expect(await read(origin, stock + "&pageSize=1&page=2")).toEqual(["ordinary"]);
   }
+  await env.DB.prepare(`UPDATE offers SET price=32, raw_name='赞助商品原名', stock_count=5,
+    item_url='https://fixture.invalid/item/promoted' WHERE id='mixed:featured'`).run();
+  await env.DB.prepare(`UPDATE product_groups SET min_price=24, offers_preview_json=?
+    WHERE group_key='mixed'`).bind(JSON.stringify([{ id: "mixed:normal", price: 24 }])).run();
   const mixed = await handleGetProducts(new URL("http://localhost/api/products?q=混合"), env);
   expect(await mixed.json()).toMatchObject({ items: [{
-    shopName: "普通商店", sponsoredOffer: { shopName: "目标商店 T%_", price: 4, itemUrl: "https://fixture.invalid/item/mixed" },
+    name: "赞助商品原名", shopId: "featured", shopName: "目标商店 T%_", minPrice: 24,
+    itemUrl: "https://fixture.invalid/item/promoted", sponsoredOffer: { price: 32 },
+    offers: [{ id: "mixed:featured", price: 32, stockCount: 5 }, { id: "mixed:normal", price: 24 }],
   }] });
   await env.DB.prepare("UPDATE sponsor_ads SET review_status='pending' WHERE id <> 'shop'").run();
   expect((await read("http://localhost")).filter(id => id.startsWith("+"))).toHaveLength(3);

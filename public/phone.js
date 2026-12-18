@@ -74,7 +74,7 @@
   function product(item) {
     const key = escapeHtml(item.id);
     const tags = [formatGroupLabel(item.group), item.warrantyText || item.category];
-    if (item.offers?.[0]?.stockBand === "out") tags.unshift(L("最低价缺货", "Lowest out of stock"));
+    if (item.offers?.[0]?.stockBand === "out") tags.unshift(item.sponsoredOffer ? L("赞助报价缺货", "Sponsored offer out of stock") : L("最低价缺货", "Lowest out of stock"));
     return `<article class="ph-card" data-product-key="${key}">
       <div class="ph-info">
         ${tile(item.group)}
@@ -86,7 +86,7 @@
       </div>
       ${renderSponsoredOffer(item)}
       <div class="ph-line ph-bottom">
-        <b class="ph-price">${price(item.minPrice)}${item.shopCount > 1 ? `<small>${L("起", "+")}</small>` : ""}</b>
+        <b class="ph-price">${price(item.sponsoredOffer?.price ?? item.minPrice)}${!item.sponsoredOffer && item.shopCount > 1 ? `<small>${L("起", "+")}</small>` : ""}</b>
         <button class="ph-add" data-compare-product="${key}" aria-pressed="${isProductCompared(item.id)}" aria-label="${L("加入或移出对比", "Toggle comparison")}">${icon("compare", 19)}</button>
         <button class="ph-quote" data-toggle-key="${key}">${item.shopCount > 1 ? L(`${item.shopCount} 家比价`, `${item.shopCount} stores`) : L("查看报价", "View offer")}${icon("next", 15)}</button>
       </div>
@@ -159,14 +159,14 @@
     const item = state.allItems.find((entry) => entry.id === key);
     if (!item) return dialog.close();
     const cacheKey = fullOffersKey(key);
-    const offers = [...(state.fullOffersCache.get(cacheKey) || item.offers || [])].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+    const offers = displayOffers(item);
     const labels = [L("最低价", "Low"), L("中位价", "Median"), L("最高价", "High")];
     const loading = state.loadingOfferKeys.has(cacheKey);
     content.innerHTML = `
       <div class="ph-info">${tile(item.group)}<strong>${escapeHtml(item.name)}</strong></div>
       <div class="ph-summary">${[item.minPrice, item.medianPrice, item.maxPrice].map((v, i) =>
         `<div>${labels[i]}<b>${price(v)}</b></div>`).join("")}</div>
-      <div class="ph-line"><h3>${L(`${item.shopCount} 家店铺报价`, `${item.shopCount} stores`)}</h3><small>${L("价格从低到高", "Lowest first")}</small></div>
+      <div class="ph-line"><h3>${L(`${item.shopCount} 家店铺报价`, `${item.shopCount} stores`)}</h3><small>${item.sponsoredOffer ? L("赞助优先", "Sponsored first") : L("价格从低到高", "Lowest first")}</small></div>
       ${offers.map(offerRow).join("")}
       ${offers.length < item.offerCount ? `<button class="ph-more" data-action="more" ${loading ? "disabled" : ""}>${loading ? L("加载中…", "Loading…") : L("查看全部报价", "All offers")}</button>` : ""}
       <p class="ph-note">${L("报价仅供参考，实际价格与库存以店铺页面为准", "Verify price and availability with the store.")}</p>`;

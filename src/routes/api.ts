@@ -495,10 +495,16 @@ export async function handleGetProducts(
           ? row.attr_plan
           : "";
     const sponsoredOffer = sponsor?.offers.get(row.group_key);
+    const name = sponsoredOffer?.name || row.display_name;
+    // The sponsored offer may fall outside the cheapest twelve. Keep the group minimum intact.
+    if (sponsoredOffer) {
+      offers = [{ ...sponsoredOffer }, ...offers.filter(offer => offer.id !== sponsoredOffer.id)]
+        .slice(0, PRODUCT_OFFER_PREVIEW_LIMIT);
+    }
     return {
       id: row.group_key,
       ...(sponsoredOffer ? { sponsored: true, sponsoredOffer } : {}),
-      name: row.display_name,
+      name,
       group: row.brand_group,
       category: row.shop_category,
       attributes: {
@@ -509,19 +515,19 @@ export async function handleGetProducts(
         sms: row.attr_sms === "service" ? "" : row.attr_sms,
         region: row.attr_region,
       },
-      warrantyText: extractWarrantyText(row.display_name),
+      warrantyText: extractWarrantyText(name),
       minPrice: row.min_price,
       medianPrice: row.median_price,
       maxPrice: row.max_price,
       shopCount: row.shop_count,
       offerCount: row.offer_count,
       offersTruncated: row.offer_count > PRODUCT_OFFER_PREVIEW_LIMIT,
-      stockStatus: row.stock_status,
+      stockStatus: sponsoredOffer?.stockStatus ?? row.stock_status,
       updatedAt: row.updated_at,
-      shopId: row.lead_shop_id,
-      shopName: row.lead_shop_name,
-      shopUrl: row.lead_shop_url,
-      itemUrl: row.lead_item_url,
+      shopId: sponsoredOffer?.shopId ?? row.lead_shop_id,
+      shopName: sponsoredOffer?.shopName ?? row.lead_shop_name,
+      shopUrl: sponsoredOffer?.shopUrl ?? row.lead_shop_url,
+      itemUrl: sponsoredOffer?.itemUrl ?? row.lead_item_url,
       offers,
     };
   });
